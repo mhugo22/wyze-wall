@@ -8,5 +8,7 @@
   "fit": "cover",
   "showClock": true,
   "stallSeconds": 20,
+  "offlineAfterSeconds": 45,
+  "offlineRetryMinutes": 5,
   "rotateSeconds": 0
 }

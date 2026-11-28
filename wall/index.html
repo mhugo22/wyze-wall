@@ -14,20 +14,35 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #000; color: #eee;
     font: 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
-  #grid { display: grid; gap: var(--gap); width: 100vw; height: 100vh; padding: var(--gap); }
+  body { display: flex; flex-direction: column; }
+  #grid { flex: 1; min-height: 0; display: grid; gap: var(--gap); width: 100%; padding: var(--gap); }
+
   .tile { position: relative; background: #111 center/cover no-repeat; border-radius: 4px; overflow: hidden;
     cursor: pointer; min-width: 0; min-height: 0; }
   .tile cam-video, .tile cam-video video { position: absolute; inset: 0; width: 100% !important; height: 100% !important; }
   .tile video { object-fit: var(--fit); background: transparent; }
   .label { position: absolute; left: 8px; bottom: 6px; z-index: 2; padding: 2px 8px; border-radius: 10px;
     background: rgba(0,0,0,.55); font-weight: 600; display: flex; align-items: center; gap: 6px; pointer-events: none; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: #777; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #777; flex: none; }
   .tile[data-state=live] .dot { background: #3c3; }
   .tile[data-state=connecting] .dot { background: #fc3; }
-  .tile[data-state=stalled] .dot { background: #e44; }
   .num { opacity: .6; font-weight: 400; }
+  .note { display: none; font-weight: 400; opacity: .7; }
+
+  /* offline strip: small, dim, out of the way */
+  #offline { display: none; flex: none; gap: 6px; padding: 2px 6px 5px; flex-wrap: wrap; align-items: center; }
+  #offline.has { display: flex; }
+  #offline::before { content: "Offline"; color: #555; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin-right: 2px; }
+  #offline .tile { flex: none; height: 22px; border-radius: 11px; background: #141414; color: #777; }
+  #offline .tile:hover { color: #bbb; }
+  #offline .label { position: static; background: none; padding: 3px 10px; font-weight: 500; font-size: 12px; }
+  #offline .dot { width: 6px; height: 6px; background: #444; }
+  #offline .tile[data-state=probing] .dot { background: #a83; }
+  #offline .num { display: none; } #offline .note { display: inline; }
+  #offline cam-video { opacity: 0; pointer-events: none; width: 2px !important; height: 2px !important; inset: auto; }
+
   body.focus #grid { grid-template-columns: 1fr !important; grid-template-rows: 1fr !important; }
-  body.focus .tile:not(.focused) { display: none; }
+  body.focus #grid .tile:not(.focused) { display: none; }
   #hud { position: fixed; top: 8px; right: 10px; z-index: 5; display: flex; gap: 10px; align-items: center;
     padding: 3px 10px; border-radius: 10px; background: rgba(0,0,0,.45); font-variant-numeric: tabular-nums; }
   #hud button { all: unset; cursor: pointer; opacity: .8; } #hud button:hover { opacity: 1; }
@@ -41,6 +56,7 @@
 </head>
 <body>
 <div id="grid"></div>
+<div id="offline"></div>
 <div id="hud">
   <span id="clock"></span>
   <button id="btn-fs" title="Fullscreen (F)">⛶</button>
@@ -51,23 +67,23 @@
   <b>Wyze Wall</b><br>
   <kbd>click</kbd> / <kbd>1</kbd>–<kbd>9</kbd> focus a camera &nbsp; <kbd>Esc</kbd> back to grid<br>
   <kbd>←</kbd> <kbd>→</kbd> next / prev camera in focus &nbsp; <kbd>M</kbd> toggle sound (focus)<br>
-  <kbd>F</kbd> fullscreen &nbsp; <kbd>C</kbd> fill / fit video &nbsp; <kbd>R</kbd> reconnect all &nbsp; <kbd>?</kbd> this help
+  <kbd>F</kbd> fullscreen &nbsp; <kbd>C</kbd> fill / fit video &nbsp; <kbd>R</kbd> reconnect all &nbsp; <kbd>?</kbd> this help<br>
+  Offline cameras sit in the strip at the bottom and are re-checked every few minutes; click one to check now.
 </div>
 
 <script type="module">
 const $ = s => document.querySelector(s);
-const grid = $('#grid'), msg = $('#msg');
+const grid = $('#grid'), offBar = $('#offline'), msg = $('#msg');
 const G2R = new URL('go2rtc/', location.href);   // proxied by nginx
 
-let cfg = {}, cams = [], tiles = [], focused = -1, rotateTimer = null;
+let cfg = {}, cams = [], tiles = [], focusedTile = null;
 
-// ---- custom element built on go2rtc's own player (MSE / WebRTC / HLS fallbacks) ----
+// ---- player built on go2rtc's own VideoRTC (MSE / WebRTC fallbacks) ----
 let VideoRTC;
 try {
   ({ VideoRTC } = await import(new URL('video-rtc.js', G2R).href));
 } catch (e) {
-  showMsg(`Can't reach the bridge's go2rtc API at <code>${G2R.href}</code>.<br>
-    Is the <code>wyze-bridge</code> container running? (<code>docker compose logs wyze-bridge</code>)`);
+  showMsg(`Can't reach go2rtc at <code>${G2R.href}</code>.<br>Is go2rtc running? (<code>native/go2rtc.log</code>)`);
   throw e;
 }
 customElements.define('cam-video', class extends VideoRTC {
@@ -85,7 +101,8 @@ function showMsg(html) { msg.innerHTML = html; msg.classList.toggle('show', !!ht
 async function loadConfig() {
   try { cfg = await (await fetch('config.json', { cache: 'no-store' })).json(); } catch { cfg = {}; }
   cfg = Object.assign({ order: [], hide: [], rename: {}, hidePattern: '', mode: 'mse,webrtc',
-    fit: 'cover', showClock: true, stallSeconds: 20, rotateSeconds: 0, title: 'Cameras' }, cfg);
+    fit: 'cover', showClock: true, stallSeconds: 20, offlineAfterSeconds: 45, offlineRetryMinutes: 5,
+    rotateSeconds: 0, title: 'Cameras' }, cfg);
   document.title = cfg.title;
   try { const f = localStorage.getItem('wall.fit'); if (f) cfg.fit = f; } catch {}
   document.documentElement.style.setProperty('--fit', cfg.fit);
@@ -97,98 +114,170 @@ async function loadCams() {
   if (!r.ok) throw new Error('streams ' + r.status);
   const all = Object.keys(await r.json());
   const pat = cfg.hidePattern ? new RegExp(cfg.hidePattern, 'i') : null;
-  let list = all.filter(n => !cfg.hide.includes(n) && !(pat && pat.test(n)));
+  const list = all.filter(n => !cfg.hide.includes(n) && !(pat && pat.test(n)));
   const rank = n => { const i = cfg.order.indexOf(n); return i < 0 ? 1e6 : i; };
-  list.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-  return list;
+  return list.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
 const pretty = n => cfg.rename[n] || n.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const streamURL = n => new URL('api/ws?src=' + encodeURIComponent(n), G2R).href;
-const snapURL = n => new URL('api/frame.jpeg?src=' + encodeURIComponent(n) + '&t=' + Date.now(), G2R).href;
+const now = () => Date.now();
+const isOff = t => t.state === 'offline' || t.state === 'probing';
+const gridTiles = () => tiles.filter(t => !isOff(t));
+
+// remember which cams were offline so a reload doesn't hammer them
+const loadOffline = () => { try { return JSON.parse(localStorage.getItem('wall.offline') || '[]'); } catch { return []; } };
+const saveOffline = () => { try { localStorage.setItem('wall.offline', JSON.stringify(tiles.filter(isOff).map(t => t.name))); } catch {} };
 
 function layout() {
-  const n = tiles.length || 1, W = innerWidth, H = innerHeight, ar = 16 / 9;
-  // pick the column count that makes the tiles biggest
-  let best = 1, bestArea = 0;
+  const gt = gridTiles();
+  offBar.classList.toggle('has', tiles.some(isOff));
+  gt.forEach((t, i) => t.el.querySelector('.num').textContent = i < 9 ? i + 1 : '');
+  const n = gt.length || 1, W = grid.clientWidth || innerWidth, H = grid.clientHeight || innerHeight, ar = 16 / 9;
+  let best = 1, bestArea = 0;          // column count that makes tiles biggest
   for (let c = 1; c <= n; c++) {
-    const r = Math.ceil(n / c), w = W / c, h = H / r;
-    const tileW = Math.min(w, h * ar), area = tileW * (tileW / ar);
+    const r = Math.ceil(n / c), tileW = Math.min(W / c, (H / r) * ar), area = tileW * tileW / ar;
     if (area > bestArea) { bestArea = area; best = c; }
   }
   grid.style.gridTemplateColumns = `repeat(${best}, 1fr)`;
   grid.style.gridTemplateRows = `repeat(${Math.ceil(n / best)}, 1fr)`;
 }
 
-function makeTile(name, i) {
-  const t = document.createElement('div');
-  t.className = 'tile'; t.dataset.state = 'connecting'; t.dataset.name = name;
-  t.innerHTML = `<div class="label"><span class="dot"></span><span>${pretty(name)}</span>
-    <span class="num">${i < 9 ? i + 1 : ''}</span></div>`;
-  t.style.backgroundImage = `url("${snapURL(name)}")`;
-  t.onclick = () => focused === i ? unfocus() : focus(i);
-  const tile = { el: t, name, video: null, lastTime: -1, lastProgress: Date.now() };
-  attach(tile);
-  return tile;
+// move one tile into the right container, keeping config order, without disturbing the others
+function place(t) {
+  const box = isOff(t) ? offBar : grid;
+  const i = tiles.indexOf(t);
+  const next = tiles.slice(i + 1).find(o => o.el.parentNode === box);
+  if (t.el.parentNode !== box || t.el.nextSibling !== (next ? next.el : null)) box.insertBefore(t.el, next ? next.el : null);
+  layout();
 }
 
-function attach(tile) {
-  if (tile.video) tile.video.remove();
+function setNote(t, s) { t.el.querySelector('.note').textContent = s; }
+function setState(t, s) { t.state = s; t.el.dataset.state = s; }
+
+function makeTile(name, startOffline) {
+  const el = document.createElement('div');
+  el.className = 'tile'; el.dataset.name = name;
+  el.innerHTML = `<div class="label"><span class="dot"></span><span>${pretty(name)}</span>
+    <span class="num"></span><span class="note"></span></div>`;
+  const t = { el, name, video: null, state: 'connecting', attachAt: 0, lastTime: -1, lastProgress: 0, nextRetry: 0 };
+  el.onclick = () => {
+    if (isOff(t)) { if (t.state === 'offline') probe(t); return; }
+    focusedTile === t ? unfocus() : focus(t);
+  };
+  if (startOffline) {
+    // known-offline: wait before the first check, staggered so they don't all fire at once
+    setState(t, 'offline');
+    t.nextRetry = now() + 20000 + Math.random() * 40000;
+  } else attach(t, 'connecting');
+  return t;
+}
+
+function attach(t, state) {
+  detach(t);
   const v = document.createElement('cam-video');
   v.mode = cfg.mode;
-  tile.el.prepend(v);
-  v.src = streamURL(tile.name);
-  tile.video = v; tile.lastProgress = Date.now(); tile.lastTime = -1;
-  tile.el.dataset.state = 'connecting';
+  t.el.prepend(v);
+  v.src = streamURL(t.name);
+  t.video = v; t.attachAt = now(); t.lastTime = -1;
+  setState(t, state);
+}
+function detach(t) { if (t.video) { t.video.remove(); t.video = null; } }
+
+function probe(t) { attach(t, 'probing'); setNote(t, 'checking…'); }
+
+function goOffline(t) {
+  detach(t);
+  setState(t, 'offline');
+  t.nextRetry = now() + cfg.offlineRetryMinutes * 60000;
+  setNote(t, '');
+  if (focusedTile === t) unfocus();
+  t.el.style.backgroundImage = '';
+  place(t); saveOffline();
 }
 
-// watchdog: if a video stops advancing, mark it and reconnect
+function goLive(t) {
+  const wasOff = isOff(t);
+  setState(t, 'live'); setNote(t, '');
+  t.lastProgress = now();
+  if (wasOff) { place(t); saveOffline(); }
+}
+
+// grab the last good frame so a stalled tile isn't just black while it reconnects
+function freezeFrame(t) {
+  const vid = t.video && t.video.video;
+  if (!vid || !vid.videoWidth) return;
+  try {
+    const c = document.createElement('canvas'); c.width = vid.videoWidth; c.height = vid.videoHeight;
+    c.getContext('2d').drawImage(vid, 0, 0);
+    t.el.style.backgroundImage = `url(${c.toDataURL('image/jpeg', .7)})`;
+  } catch {}
+}
+
+// watchdog: promote cams that start playing, demote ones that never do
 setInterval(() => {
+  const n = now();
   for (const t of tiles) {
     const vid = t.video && t.video.video;
     const ct = vid ? vid.currentTime : 0;
     if (vid && ct > 0 && ct !== t.lastTime && vid.readyState >= 2) {
-      t.lastTime = ct; t.lastProgress = Date.now(); t.el.dataset.state = 'live';
-    } else if (Date.now() - t.lastProgress > cfg.stallSeconds * 1000) {
-      t.el.dataset.state = 'stalled';
-      t.el.style.backgroundImage = `url("${snapURL(t.name)}")`;
-      attach(t);
+      t.lastTime = ct; t.lastProgress = n;
+      if (t.state !== 'live') goLive(t);
+      continue;
+    }
+    switch (t.state) {
+      case 'live':        // was playing, now stuck: reconnect; if it doesn't recover it drops to offline
+        if (n - t.lastProgress > cfg.stallSeconds * 1000) { freezeFrame(t); attach(t, 'connecting'); }
+        break;
+      case 'connecting':
+      case 'probing':
+        if (n - t.attachAt > cfg.offlineAfterSeconds * 1000) goOffline(t);
+        break;
+      case 'offline': {
+        const left = t.nextRetry - n;
+        if (left <= 0) probe(t);
+        else setNote(t, left > 60000 ? `retry ${Math.ceil(left / 60000)}m` : 'retry <1m');
+        break;
+      }
     }
   }
 }, 2000);
 
-function focus(i) {
-  if (i < 0 || i >= tiles.length) return;
-  tiles.forEach((t, j) => t.el.classList.toggle('focused', j === i));
-  focused = i; document.body.classList.add('focus');
+function focus(t) {
+  if (!t || isOff(t)) return;
+  tiles.forEach(o => o.el.classList.toggle('focused', o === t));
+  focusedTile = t; document.body.classList.add('focus');
 }
 function unfocus() {
   tiles.forEach(t => { t.el.classList.remove('focused'); if (t.video?.video) t.video.video.muted = true; });
-  focused = -1; document.body.classList.remove('focus');
+  focusedTile = null; document.body.classList.remove('focus');
 }
-function step(d) { if (tiles.length) focus(((focused < 0 ? 0 : focused) + d + tiles.length) % tiles.length); }
+function step(d) {
+  const gt = gridTiles(); if (!gt.length) return;
+  const i = Math.max(0, gt.indexOf(focusedTile));
+  focus(gt[(i + d + gt.length) % gt.length]);
+}
 const toggleFS = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
-  if (k >= '1' && k <= '9') focus(+k - 1);
+  if (k >= '1' && k <= '9') focus(gridTiles()[+k - 1]);
   else if (k === 'escape') { unfocus(); $('#help').classList.remove('show'); }
   else if (k === 'arrowright') step(1);
   else if (k === 'arrowleft') step(-1);
   else if (k === 'f') toggleFS();
-  else if (k === 'r') tiles.forEach(attach);
+  else if (k === 'r') tiles.forEach(t => isOff(t) ? probe(t) : attach(t, 'connecting'));
   else if (k === '?' || k === '/') $('#help').classList.toggle('show');
   else if (k === 'c') {
     cfg.fit = cfg.fit === 'cover' ? 'contain' : 'cover';
     document.documentElement.style.setProperty('--fit', cfg.fit);
     try { localStorage.setItem('wall.fit', cfg.fit); } catch {}
   }
-  else if (k === 'm' && focused >= 0) { const v = tiles[focused].video?.video; if (v) v.muted = !v.muted; }
+  else if (k === 'm' && focusedTile) { const v = focusedTile.video?.video; if (v) v.muted = !v.muted; }
 });
 $('#btn-fs').onclick = toggleFS;
 $('#btn-help').onclick = () => $('#help').classList.toggle('show');
 
-// hide cursor + HUD when idle
 let idleT; const wake = () => { document.body.classList.remove('idle'); clearTimeout(idleT);
   idleT = setTimeout(() => document.body.classList.add('idle'), 3000); };
 addEventListener('mousemove', wake); wake();
@@ -199,20 +288,24 @@ addEventListener('resize', layout);
 async function build() {
   let list;
   try { list = await loadCams(); }
-  catch { showMsg('Bridge is up but not answering yet — retrying…'); setTimeout(build, 5000); return; }
-  if (!list.length) { showMsg('No cameras yet. The bridge may still be logging in to Wyze — check <code>http://&lt;mac-mini&gt;:5080</code>. Retrying…'); setTimeout(build, 10000); return; }
+  catch { showMsg('go2rtc is up but not answering yet — retrying…'); setTimeout(build, 5000); return; }
+  if (!list.length) { showMsg('No cameras configured in go2rtc yet. Open <code>http://&lt;mac-mini&gt;:1984</code> → Add → Wyze. Retrying…'); setTimeout(build, 10000); return; }
   showMsg('');
   if (list.join() === cams.join()) return;      // nothing changed
-  cams = list; tiles.forEach(t => t.el.remove()); unfocus();
-  tiles = cams.map(makeTile); tiles.forEach(t => grid.append(t.el)); layout();
+  cams = list; unfocus();
+  tiles.forEach(t => { detach(t); t.el.remove(); });
+  const knownOff = loadOffline();
+  tiles = cams.map(n => makeTile(n, knownOff.includes(n)));
+  tiles.forEach(t => (isOff(t) ? offBar : grid).append(t.el));
+  layout();
   const hash = decodeURIComponent(location.hash.slice(1));
-  if (hash && cams.includes(hash)) focus(cams.indexOf(hash));
+  if (hash) focus(tiles.find(t => t.name === hash));
 }
 
 await loadConfig();
 await build();
-setInterval(build, 60000);  // pick up new / removed cameras
-if (cfg.rotateSeconds > 0) setInterval(() => focused >= 0 && step(1), cfg.rotateSeconds * 1000);
+setInterval(build, 60000);  // pick up added / removed cameras
+if (cfg.rotateSeconds > 0) setInterval(() => focusedTile && step(1), cfg.rotateSeconds * 1000);
 </script>
 </body>
 </html>

@@ -66,6 +66,8 @@ Edit and refresh the browser; no restart needed.
 | `hidePattern` | regex of stream names to skip (default hides `_sub`/`_hd`/`_sd` variants) |
 | `mode` | player order, default `mse,webrtc` |
 | `fit` | `cover` (fill) or `contain` (whole frame) |
+| `offlineAfterSeconds` | a camera with no video this long moves to the Offline strip (default 45) |
+| `offlineRetryMinutes` | how often offline cameras are re-checked (default 5); click one to check now |
 | `rotateSeconds` | when focused, auto-cycle cameras every N seconds (0 = off) |
 
 Camera names are the Wyze names lower-cased with `_` for spaces — the bridge UI at `:5080` lists them.
