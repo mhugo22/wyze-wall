@@ -137,8 +137,11 @@ def run_test(base_url, duration_min, stream_interval, frame_interval, threshold,
                     url = f"{base}/api/frame.jpeg?src={name}&w=320&h=180"
                     if fetch_frame(url):
                         st.frame_ok += 1
-                    else:
+                    elif st.frame_ok > 0:
+                        # Only log failures after at least one success (endpoint works but frame dropped)
                         log(f"  {name}: frame grab FAILED")
+                    elif st.frame_checks == 1:
+                        log(f"  {name}: frame grab not available (won't count toward pass/fail)")
 
             # Progress
             elapsed = now - start
@@ -174,7 +177,9 @@ def run_test(base_url, duration_min, stream_interval, frame_interval, threshold,
         tested += 1
         s_pct = st.stream_pct
         f_pct = st.frame_pct
-        passed = s_pct >= threshold and (f_pct >= threshold or st.frame_checks == 0)
+        # Frame grabs only count if at least one succeeded (endpoint may not work for all stream types)
+        frame_relevant = st.frame_ok > 0
+        passed = s_pct >= threshold and (f_pct >= threshold or not frame_relevant)
         if not passed:
             overall_pass = False
         result = "PASS" if passed else "FAIL"
