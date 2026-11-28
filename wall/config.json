@@ -8,8 +8,8 @@
   "mode": "mse,webrtc",
   "fit": "cover",
   "showClock": true,
-  "stallSeconds": 20,
-  "offlineAfterSeconds": 45,
-  "offlineRetryMinutes": 5,
+  "stallSeconds": 45,
+  "offlineAfterSeconds": 120,
+  "offlineRetryMinutes": 3,
   "rotateSeconds": 0
 }

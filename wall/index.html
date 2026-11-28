@@ -244,9 +244,17 @@ setInterval(() => {
       continue;
     }
     switch (t.state) {
-      case 'live':        // was playing, now stuck: reconnect; if it doesn't recover it drops to offline
-        if (n - t.lastProgress > cfg.stallSeconds * 1000) { freezeFrame(t); attach(t, 'connecting'); }
+      case 'live': {
+        // stalled: mark connecting (yellow dot) but let VideoRTC's built-in
+        // reconnect try first — only hard-reconnect after 2× stallSeconds
+        const elapsed = n - t.lastProgress;
+        if (elapsed > cfg.stallSeconds * 2000) {
+          freezeFrame(t); attach(t, 'connecting');      // hard reconnect
+        } else if (elapsed > cfg.stallSeconds * 1000) {
+          setState(t, 'connecting'); t.attachAt = n;     // soft: just yellow dot, reset offline timer
+        }
         break;
+      }
       case 'connecting':
       case 'probing':
         if (n - t.attachAt > cfg.offlineAfterSeconds * 1000) goOffline(t);
