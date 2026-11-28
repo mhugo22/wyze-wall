@@ -1,0 +1,12 @@
+{
+  "title": "Cameras",
+  "order": [],
+  "hide": [],
+  "rename": {},
+  "hidePattern": "(_sub|_hd|_sd)$",
+  "mode": "mse,webrtc",
+  "fit": "cover",
+  "showClock": true,
+  "stallSeconds": 20,
+  "rotateSeconds": 0
+}

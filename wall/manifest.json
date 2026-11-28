@@ -1,0 +1,9 @@
+{
+  "name": "Wyze Wall",
+  "short_name": "Cams",
+  "start_url": "./",
+  "display": "fullscreen",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
