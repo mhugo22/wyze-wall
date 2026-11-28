@@ -5,3 +5,6 @@ native/
 analysis/data/
 analysis/.venv/
 *.mlpackage
+*.pt
+__pycache__/
+tests/stability-*.log
