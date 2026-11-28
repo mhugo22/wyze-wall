@@ -2,8 +2,8 @@
 
 Uses RTSP to grab single frames from go2rtc. RTSP only works for streams
 that have an active consumer (the wall page viewing them) — go2rtc won't
-lazy-start a TUTK connection for RTSP alone. We check the go2rtc API
-first and cache failures to avoid repeated timeouts.
+lazy-start a TUTK connection for RTSP alone. We poll the go2rtc API to
+discover which streams are active, and only attempt RTSP for those.
 """
 
 import json
@@ -19,22 +19,26 @@ from .config import PipelineConfig
 
 log = logging.getLogger(__name__)
 
-# After an RTSP failure, don't retry for this many seconds
-_FAIL_BACKOFF = 60
+# How often to re-poll go2rtc API for active streams (seconds)
+_ACTIVE_POLL_INTERVAL = 30
 
 
 class MotionDetector:
     def __init__(self, cfg: PipelineConfig):
         self._base = cfg.go2rtc_url.rstrip("/")
-        # RTSP port derived from go2rtc config (default 8554)
         self._rtsp_base = cfg.go2rtc_url.replace("http://", "rtsp://").replace(":1984", ":8554")
         self._prev_frames: dict[str, np.ndarray] = {}
         self._lock = threading.Lock()
-        # camera_name → timestamp of last failure (avoid repeated slow timeouts)
-        self._fail_cache: dict[str, float] = {}
+        # Cached set of stream names with active consumers
+        self._active: set[str] = set()
+        self._active_last_poll: float = 0
 
-    def active_streams(self) -> set[str]:
-        """Return set of stream names that have active consumers (wall is viewing them)."""
+    def _refresh_active(self):
+        """Poll go2rtc API for streams with active consumers. Cached for _ACTIVE_POLL_INTERVAL."""
+        now = time.monotonic()
+        if now - self._active_last_poll < _ACTIVE_POLL_INTERVAL:
+            return
+        self._active_last_poll = now
         try:
             req = Request(f"{self._base}/api/streams", headers={"Cache-Control": "no-store"})
             with urlopen(req, timeout=5) as r:
@@ -44,17 +48,26 @@ class MotionDetector:
                 consumers = info.get("consumers") or []
                 if len(consumers) > 0:
                     active.add(name)
-            return active
+            if active != self._active:
+                added = active - self._active
+                removed = self._active - active
+                if added:
+                    log.info("Streams now active: %s", ", ".join(sorted(added)))
+                if removed:
+                    log.info("Streams went idle: %s", ", ".join(sorted(removed)))
+                self._active = active
         except Exception:
-            return set()
+            pass  # keep previous cached set
+
+    def is_active(self, camera: str) -> bool:
+        """Check if a stream has active consumers (wall is viewing it)."""
+        self._refresh_active()
+        return camera in self._active
 
     def grab_frame(self, camera: str, w: int = 640, h: int = 360) -> np.ndarray | None:
         """Grab a single frame via RTSP. Returns None if the stream isn't available."""
-        # Check fail cache — skip cameras that recently failed to avoid blocking on RTSP timeout
-        now = time.monotonic()
-        with self._lock:
-            last_fail = self._fail_cache.get(camera, 0)
-        if now - last_fail < _FAIL_BACKOFF:
+        # Only attempt RTSP for streams with active consumers
+        if not self.is_active(camera):
             return None
 
         url = f"{self._rtsp_base}/{camera}"
@@ -65,26 +78,16 @@ class MotionDetector:
             cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000)
             if not cap.isOpened():
                 log.debug("RTSP open failed for %s", camera)
-                with self._lock:
-                    self._fail_cache[camera] = now
                 return None
             ret, frame = cap.read()
             cap.release()
             if not ret or frame is None:
-                with self._lock:
-                    self._fail_cache[camera] = now
                 return None
-            # Clear fail cache on success
-            with self._lock:
-                self._fail_cache.pop(camera, None)
-            # Resize if needed
             if w and h and (frame.shape[1] != w or frame.shape[0] != h):
                 frame = cv2.resize(frame, (w, h))
             return frame
         except Exception as e:
             log.debug("RTSP grab failed for %s: %s", camera, e)
-            with self._lock:
-                self._fail_cache[camera] = now
             return None
 
     def grab_jpeg(self, camera: str, w: int = 640, h: int = 360) -> bytes | None:
@@ -116,11 +119,9 @@ class MotionDetector:
         if prev is None:
             return 0.0, frame
 
-        # Ensure same dimensions for comparison
         if prev.shape != gray.shape:
             return 0.0, frame
 
-        # Frame difference
         delta = cv2.absdiff(prev, gray)
         thresh = cv2.threshold(delta, 25, 255, cv2.THRESH_BINARY)[1]
         motion_pixels = np.count_nonzero(thresh)
