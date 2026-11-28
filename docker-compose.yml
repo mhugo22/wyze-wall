@@ -9,13 +9,11 @@ services:
     container_name: wyze-bridge
     restart: unless-stopped
     env_file: .env
-    ports:
-      - "5080:5080"       # bridge WebUI + REST API
-      - "8554:8554"       # RTSP (for VLC, Frigate, etc.)
-      - "8888:8888"       # HLS
-      - "8889:8889"       # WebRTC HTTP
-      - "8189:8189/udp"   # WebRTC ICE
-      - "1984:1984"       # go2rtc API (the wall talks to this)
+    # Host networking is required: the cams answer TUTK discovery over UDP and Docker's
+    # NAT drops those replies ("discovery timeout"). On macOS turn on
+    # Docker Desktop > Settings > Resources > Network > Enable host networking.
+    # Ports it uses on the host: 5080 WebUI/API, 8554 RTSP, 8888 HLS, 8889/8189 WebRTC, 1984 go2rtc.
+    network_mode: host
     volumes:
       - ./bridge/config:/config
       - ./bridge/media:/media
@@ -26,6 +24,8 @@ services:
     restart: unless-stopped
     depends_on:
       - wyze-bridge
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach the host-networked bridge
     ports:
       - "${WALL_PORT:-8090}:80"
     volumes:

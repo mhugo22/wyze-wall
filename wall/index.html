@@ -147,7 +147,7 @@ setInterval(() => {
   for (const t of tiles) {
     const vid = t.video && t.video.video;
     const ct = vid ? vid.currentTime : 0;
-    if (vid && ct !== t.lastTime && !vid.paused) {
+    if (vid && ct > 0 && ct !== t.lastTime && vid.readyState >= 2) {
       t.lastTime = ct; t.lastProgress = Date.now(); t.el.dataset.state = 'live';
     } else if (Date.now() - t.lastProgress > cfg.stallSeconds * 1000) {
       t.el.dataset.state = 'stalled';

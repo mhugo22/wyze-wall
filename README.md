@@ -17,12 +17,13 @@ Wyze cams ──P2P──▶ wyze-bridge (Docker) ──go2rtc──▶ nginx "w
    git clone https://github.com/mhugo22/wyze-wall.git ~/wyze-wall && cd ~/wyze-wall
    cp .env.example .env && nano .env      # email, password, API ID/key, Mac Mini LAN IP
    ```
-3. Start it:
+3. In Docker Desktop: **Settings → Resources → Network → Enable host networking** → Apply & restart.
+4. Start it:
    ```bash
    docker compose pull && docker compose up -d
    docker compose logs -f wyze-bridge     # watch it log in and find the cams
    ```
-4. Open **http://localhost:8090** (or `http://<mac-mini-ip>:8090` from any device on the LAN / Tailscale).
+5. Open **http://localhost:8090** (or `http://<mac-mini-ip>:8090` from any device on the LAN / Tailscale).
 
 To make it feel like an app: in Safari, **File → Add to Dock**; or run `scripts/open-wall.sh` (Chrome app-mode, fullscreen) and add it to Login Items so it comes up on boot. Docker Desktop's "Start when you sign in" + `restart: unless-stopped` keeps the containers up.
 
@@ -61,7 +62,7 @@ Camera names are the Wyze names lower-cased with `_` for spaces — the bridge U
 
 - **"Can't reach the bridge's go2rtc API"** — `docker compose ps`; check `docker compose logs wyze-bridge` for login errors (wrong API key, or 2FA on the account).
 - **Some cams stay yellow** — newer firmware on some models (e.g. Cam v4 ≥ 4.52) goes through Wyze's WebRTC path instead of local P2P; check the bridge's supported-camera table. Battery Cam Pro and Floodlight Pro aren't supported by the bridge at all.
-- **Streams drop under Docker Desktop NAT** — the bridge README suggests `network_mode: host` for TUTK/doorbell cams; on macOS that requires Docker Desktop 4.34+ with host networking enabled in Settings → Resources → Network.
+- **`discovery timeout` in the bridge logs / black tiles** — the bridge needs host networking (already set in the compose file). On macOS that only works with Docker Desktop 4.34+ and **Settings → Resources → Network → Enable host networking** turned on. If it still times out, run the same compose file under OrbStack, or on a Linux box, where host networking is real.
 - **Port clash** — change `WALL_PORT` in `.env`, or the left side of the bridge port mappings.
 
 Don't port-forward any of this to the internet; use Tailscale to watch from away.
