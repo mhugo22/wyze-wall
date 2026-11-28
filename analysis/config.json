@@ -1,0 +1,42 @@
+{
+  "go2rtc_url": "http://localhost:1984",
+  "db_path": "analysis/data/events.db",
+  "snapshot_dir": "analysis/data/snapshots",
+  "yolo_model": "yolov8n",
+  "yolo_confidence": 0.4,
+  "ollama_url": "http://localhost:11434",
+  "ollama_model": "llava:7b",
+  "poll_interval": 2,
+  "cameras": {
+    "front_door": {
+      "motion_threshold": 3.0,
+      "cooldown_seconds": 30,
+      "detect_classes": ["person", "car", "truck", "dog", "cat", "bicycle"],
+      "describe": true
+    },
+    "street": {
+      "motion_threshold": 5.0,
+      "cooldown_seconds": 30,
+      "detect_classes": ["person", "car", "truck", "bicycle"],
+      "describe": true
+    },
+    "pan_camera": {
+      "motion_threshold": 3.0,
+      "cooldown_seconds": 30,
+      "detect_classes": ["person", "car", "dog", "cat"],
+      "describe": true
+    },
+    "office_pan": {
+      "motion_threshold": 4.0,
+      "cooldown_seconds": 60,
+      "detect_classes": ["person"],
+      "describe": false
+    },
+    "living_room_cam": {
+      "motion_threshold": 4.0,
+      "cooldown_seconds": 60,
+      "detect_classes": ["person", "dog", "cat"],
+      "describe": false
+    }
+  }
+}

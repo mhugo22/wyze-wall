@@ -37,13 +37,35 @@ pan_camera (Pan V3 .73), front_porch_cam (V3 .73 — duplicate IP reported by Wy
 Three are old/offline — that's expected; they belong in the offline strip, not the grid.
 LAN is 192.168.68.x (mesh Wi-Fi).
 
+## SD/HD stream switching
+- The wall uses SD streams (`{name}_sd`) in the grid to reduce stutter from Wi-Fi UDP packet loss,
+  and switches to HD (the base stream name) when a tile is focused.
+- `scripts/gen-sd-streams.sh` reads `native/go2rtc.yaml` and appends `_sd` entries with `subtype=sd`
+  for each existing stream. Idempotent, backs up to `.bak`.
+- `wall/config.json` has `sdSuffix: "_sd"` and `hidePattern` no longer hides `_sd` (the wall filters
+  them internally). The `sdStreams` Set tracks which cameras have SD counterparts.
+- Focus shows an **HD** badge; unfocus switches back to SD.
+
+## Mock testing (`tests/`)
+- `python3 tests/mock_go2rtc.py --cameras name1,name2` — stdlib HTTP server that fakes go2rtc's API
+  (`/api/streams`, `/api/frame.jpeg`, `/api/health`, `/api/ws`) and serves `tests/mock-video-rtc.js`
+  (animated canvas with camera name + timestamp, advances `currentTime` so the watchdog goes live).
+- `python3 tests/stability_test.py --url http://localhost:1984 --duration 30` — polls streams and
+  frame grabs, reports per-camera uptime %, stalls, PASS/FAIL. Writes `tests/stability-*.log`.
+
+## AI analysis pipeline (`analysis/`)
+- Local pipeline: motion detection (frame differencing) → YOLO object detection → LLaVA scene description.
+- Runs on Apple Silicon: YOLO exports to CoreML (`.mlpackage`) for Neural Engine; LLaVA via Ollama.
+- `python3 -m analysis.main --config analysis/config.json -v` — spawns a thread per camera.
+- `--no-detect` skips YOLO, `--no-describe` skips LLaVA (motion-only mode).
+- Events stored in SQLite (`analysis/data/events.db`), snapshots in `analysis/data/snapshots/`.
+- `bash analysis/setup-models.sh` — installs Ollama, pulls LLaVA 7B, exports YOLO to CoreML.
+- `analysis/data/` and `*.mlpackage` are gitignored.
+
 ## Known issues / ideas
 - go2rtc logs lots of `[OOO] … expected pkt 0, got N - reset`: HD keyframes (~150 UDP packets) lose
-  packets over Wi-Fi and get dropped → stutter. Idea not yet built: add `<name>_sd` streams
-  (`subtype=sd`) to go2rtc.yaml, use SD in the grid and HD only when a tile is focused
-  (`hidePattern` already hides `_sd` names from the list).
-- Testing without cameras: serve `wall/` with a mock `/go2rtc/api/streams` + a stub `video-rtc.js`
-  that plays local mp4s (that's how the UI was tested).
+  packets over Wi-Fi and get dropped → stutter. SD/HD switching (above) mitigates this by using SD
+  in the grid and HD only on focus.
 
 ## Matt's preferences
 - Code always lives in git (this repo), pushed to GitHub; never leave changes uncommitted.

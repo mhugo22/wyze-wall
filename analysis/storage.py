@@ -1,0 +1,85 @@
+"""Event storage: SQLite database + snapshot file management."""
+
+import json
+import sqlite3
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from .config import PipelineConfig
+
+
+class EventStore:
+    def __init__(self, cfg: PipelineConfig):
+        self._db_path = Path(cfg.db_path)
+        self._snapshot_dir = Path(cfg.snapshot_dir)
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._snapshot_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._init_db()
+
+    def _init_db(self):
+        with self._connect() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    camera TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    detections TEXT,
+                    description TEXT,
+                    snapshot_path TEXT,
+                    motion_score REAL
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_events_camera_ts
+                ON events (camera, timestamp)
+            """)
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(str(self._db_path))
+
+    def save_snapshot(self, camera: str, jpeg_bytes: bytes, ts: Optional[datetime] = None) -> str:
+        """Write JPEG to disk, return relative path."""
+        ts = ts or datetime.now()
+        day_dir = self._snapshot_dir / camera / ts.strftime("%Y-%m-%d")
+        day_dir.mkdir(parents=True, exist_ok=True)
+        fname = ts.strftime("%H%M%S_%f") + ".jpg"
+        path = day_dir / fname
+        path.write_bytes(jpeg_bytes)
+        return str(path)
+
+    def add_event(self, camera: str, event_type: str, detections: Optional[list] = None,
+                  description: Optional[str] = None, snapshot_path: Optional[str] = None,
+                  motion_score: Optional[float] = None, ts: Optional[datetime] = None) -> int:
+        """Insert an event row, return the event ID."""
+        ts = ts or datetime.now()
+        det_json = json.dumps(detections) if detections else None
+        with self._lock:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    """INSERT INTO events (camera, timestamp, type, detections, description,
+                       snapshot_path, motion_score)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (camera, ts.isoformat(), event_type, det_json, description,
+                     snapshot_path, motion_score)
+                )
+                return cur.lastrowid
+
+    def recent_events(self, camera: Optional[str] = None, limit: int = 20) -> list[dict]:
+        """Fetch recent events, newest first."""
+        with self._connect() as conn:
+            conn.row_factory = sqlite3.Row
+            if camera:
+                rows = conn.execute(
+                    "SELECT * FROM events WHERE camera = ? ORDER BY timestamp DESC LIMIT ?",
+                    (camera, limit)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM events ORDER BY timestamp DESC LIMIT ?",
+                    (limit,)
+                ).fetchall()
+            return [dict(r) for r in rows]

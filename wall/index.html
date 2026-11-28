@@ -28,6 +28,9 @@
   .tile[data-state=connecting] .dot { background: #fc3; }
   .num { opacity: .6; font-weight: 400; }
   .note { display: none; font-weight: 400; opacity: .7; }
+  .hd { display: none; font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 3px;
+    background: rgba(255,180,0,.85); color: #000; letter-spacing: .04em; }
+  .tile.focused .hd { display: inline; }
 
   /* offline strip: small, dim, out of the way */
   #offline { display: none; flex: none; gap: 6px; padding: 2px 6px 5px; flex-wrap: wrap; align-items: center; }
@@ -77,6 +80,7 @@ const grid = $('#grid'), offBar = $('#offline'), msg = $('#msg');
 const G2R = new URL('go2rtc/', location.href);   // proxied by nginx
 
 let cfg = {}, cams = [], tiles = [], focusedTile = null;
+let sdStreams = new Set();   // camera names that have an _sd counterpart in go2rtc
 
 // ---- player built on go2rtc's own VideoRTC (MSE / WebRTC fallbacks) ----
 let VideoRTC;
@@ -102,7 +106,7 @@ async function loadConfig() {
   try { cfg = await (await fetch('config.json', { cache: 'no-store' })).json(); } catch { cfg = {}; }
   cfg = Object.assign({ order: [], hide: [], rename: {}, hidePattern: '', mode: 'mse,webrtc',
     fit: 'cover', showClock: true, stallSeconds: 20, offlineAfterSeconds: 45, offlineRetryMinutes: 5,
-    rotateSeconds: 0, title: 'Cameras' }, cfg);
+    rotateSeconds: 0, sdSuffix: '_sd', title: 'Cameras' }, cfg);
   document.title = cfg.title;
   try { const f = localStorage.getItem('wall.fit'); if (f) cfg.fit = f; } catch {}
   document.documentElement.style.setProperty('--fit', cfg.fit);
@@ -113,14 +117,28 @@ async function loadCams() {
   const r = await fetch(new URL('api/streams', G2R), { cache: 'no-store' });
   if (!r.ok) throw new Error('streams ' + r.status);
   const all = Object.keys(await r.json());
+
+  // discover which cameras have _sd counterparts
+  const suffix = cfg.sdSuffix || '_sd';
+  sdStreams = new Set();
+  for (const n of all) {
+    if (n.endsWith(suffix)) {
+      const base = n.slice(0, -suffix.length);
+      if (all.includes(base)) sdStreams.add(base);
+    }
+  }
+
   const pat = cfg.hidePattern ? new RegExp(cfg.hidePattern, 'i') : null;
-  const list = all.filter(n => !cfg.hide.includes(n) && !(pat && pat.test(n)));
+  const list = all.filter(n =>
+    !cfg.hide.includes(n) && !(pat && pat.test(n)) && !n.endsWith(suffix));
   const rank = n => { const i = cfg.order.indexOf(n); return i < 0 ? 1e6 : i; };
   return list.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
 const pretty = n => cfg.rename[n] || n.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const streamURL = n => new URL('api/ws?src=' + encodeURIComponent(n), G2R).href;
+const streamForTile = name => sdStreams.has(name) ? name + (cfg.sdSuffix || '_sd') : name;
+const streamForFocus = name => name;   // HD = base name
 const now = () => Date.now();
 const isOff = t => t.state === 'offline' || t.state === 'probing';
 const gridTiles = () => tiles.filter(t => !isOff(t));
@@ -159,7 +177,7 @@ function makeTile(name, startOffline) {
   const el = document.createElement('div');
   el.className = 'tile'; el.dataset.name = name;
   el.innerHTML = `<div class="label"><span class="dot"></span><span>${pretty(name)}</span>
-    <span class="num"></span><span class="note"></span></div>`;
+    <span class="hd">HD</span><span class="num"></span><span class="note"></span></div>`;
   const t = { el, name, video: null, state: 'connecting', attachAt: 0, lastTime: -1, lastProgress: 0, nextRetry: 0 };
   el.onclick = () => {
     if (isOff(t)) { if (t.state === 'offline') probe(t); return; }
@@ -173,12 +191,12 @@ function makeTile(name, startOffline) {
   return t;
 }
 
-function attach(t, state) {
+function attach(t, state, stream) {
   detach(t);
   const v = document.createElement('cam-video');
   v.mode = cfg.mode;
   t.el.prepend(v);
-  v.src = streamURL(t.name);
+  v.src = streamURL(stream || streamForTile(t.name));
   t.video = v; t.attachAt = now(); t.lastTime = -1;
   setState(t, state);
 }
@@ -245,10 +263,20 @@ setInterval(() => {
 
 function focus(t) {
   if (!t || isOff(t)) return;
+  // switch previous focus back to SD
+  if (focusedTile && focusedTile !== t && sdStreams.has(focusedTile.name)) {
+    freezeFrame(focusedTile); attach(focusedTile, 'connecting');
+  }
   tiles.forEach(o => o.el.classList.toggle('focused', o === t));
   focusedTile = t; document.body.classList.add('focus');
+  // switch to HD stream when focused
+  if (sdStreams.has(t.name)) { freezeFrame(t); attach(t, 'connecting', streamForFocus(t.name)); }
 }
 function unfocus() {
+  // switch focused tile back to SD if applicable
+  if (focusedTile && sdStreams.has(focusedTile.name)) {
+    freezeFrame(focusedTile); attach(focusedTile, 'connecting');
+  }
   tiles.forEach(t => { t.el.classList.remove('focused'); if (t.video?.video) t.video.video.muted = true; });
   focusedTile = null; document.body.classList.remove('focus');
 }
