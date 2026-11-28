@@ -25,10 +25,12 @@ Repo: github.com/mhugo22/wyze-wall (private). Commit and push every change.
 - Loads go2rtc's `video-rtc.js` through the proxy, wraps it as `<cam-video>` (MSE then WebRTC).
 - Camera list from `GET /go2rtc/api/streams`, filtered/ordered/renamed by `wall/config.json`
   (edit + refresh, no restart).
-- Watchdog every 2s: tile goes live when `currentTime` advances; a live tile that stalls `stallSeconds`
-  reconnects; a cam that produces nothing for `offlineAfterSeconds` drops to the small **Offline strip** at
-  the bottom (no video element = no connection attempts) and is re-probed every `offlineRetryMinutes`
-  (click a chip to probe now). Offline list persists in localStorage so reloads don't hammer dead cams.
+- Watchdog every 2s with **soft + hard reconnect**: a live tile that stalls `stallSeconds` (45s) gets a
+  yellow dot (soft reconnect — lets VideoRTC's built-in 15s reconnect handle it); if still stalled after
+  2× `stallSeconds` (90s) it hard-reconnects (destroys element, new TUTK session). A cam that produces
+  nothing for `offlineAfterSeconds` (120s) drops to the **Offline strip** at the bottom (no video element =
+  no connection attempts) and is re-probed every `offlineRetryMinutes` (3 min). Click a chip to probe now.
+  Offline list persists in localStorage so reloads don't hammer dead cams.
 - Keys: 1–9 / click focus, ←/→, Esc, M sound, F fullscreen, C fill/fit, R reconnect all, ? help.
 
 ## Cameras (from Wyze API, Nov 2026)
@@ -54,18 +56,41 @@ LAN is 192.168.68.x (mesh Wi-Fi).
   frame grabs, reports per-camera uptime %, stalls, PASS/FAIL. Writes `tests/stability-*.log`.
 
 ## AI analysis pipeline (`analysis/`)
-- Local pipeline: motion detection (frame differencing) → YOLO object detection → LLaVA scene description.
-- Runs on Apple Silicon: YOLO exports to CoreML (`.mlpackage`) for Neural Engine; LLaVA via Ollama.
+- Local pipeline: motion detection (frame differencing via RTSP) → YOLO object detection → LLaVA scene description.
+- **RTSP constraint**: go2rtc won't lazy-start TUTK connections for RTSP. The pipeline can only monitor
+  cameras that have an active consumer (the wall page viewing them). It polls `GET /api/streams` every 30s
+  to discover which streams have consumers, and only attempts RTSP for those. Cameras not being viewed are
+  logged once as "Waiting for stream" and re-checked automatically.
+- Runs on Apple Silicon: YOLO uses MPS GPU (~23ms inference). CoreML export fails on Python 3.14
+  (coremltools `BlobWriter not loaded`). LLaVA 7B via Ollama.
 - `python3 -m analysis.main --config analysis/config.json -v` — spawns a thread per camera.
 - `--no-detect` skips YOLO, `--no-describe` skips LLaVA (motion-only mode).
 - Events stored in SQLite (`analysis/data/events.db`), snapshots in `analysis/data/snapshots/`.
-- `bash analysis/setup-models.sh` — installs Ollama, pulls LLaVA 7B, exports YOLO to CoreML.
-- `analysis/data/` and `*.mlpackage` are gitignored.
+- `bash analysis/setup-models.sh` — creates venv, installs deps, installs Ollama, pulls LLaVA 7B.
+- `analysis/data/`, `analysis/.venv/`, and `*.mlpackage` are gitignored.
+
+## Event dashboard (`analysis/dashboard.py`)
+- `python3 -m analysis.dashboard --port 8091` — stdlib HTTP server on :8091.
+- Dark-themed SPA: card-based event timeline with camera color badges, motion score bars, YOLO detection
+  confidence bars, LLaVA descriptions, snapshot thumbnails with lightbox.
+- Filters: camera, event type (motion/detection), date, free-text class search. Pagination (30/page).
+- Stats bar: total events, today's count, active cameras.
+- API: `GET /api/events`, `GET /api/events/stats`, `GET /api/events/:id`, `GET /api/snapshots/...`.
+- Auto-creates the DB table on startup, works before the pipeline has run.
+
+## LaunchAgents
+- go2rtc: `com.mhugo22.wyzewall.go2rtc` (installed by `scripts/mac-install.sh`)
+- Pipeline: `com.mhugo22.wyzewall.pipeline` (installed by `scripts/install-analysis.sh`)
+- Dashboard: `com.mhugo22.wyzewall.dashboard` (installed by `scripts/install-analysis.sh`)
+- Uninstall analysis: `scripts/uninstall-analysis.sh`
+- Restart: `launchctl kickstart -k gui/$(id -u)/com.mhugo22.wyzewall.<name>`
 
 ## Known issues / ideas
 - go2rtc logs lots of `[OOO] … expected pkt 0, got N - reset`: HD keyframes (~150 UDP packets) lose
   packets over Wi-Fi and get dropped → stutter. SD/HD switching (above) mitigates this by using SD
   in the grid and HD only on focus.
+- YOLO detection is poor on nighttime images (headlight glare, low contrast). Works well in daytime.
+- CoreML export for YOLO fails on Python 3.14 — need Python 3.12 for ANE acceleration.
 
 ## Matt's preferences
 - Code always lives in git (this repo), pushed to GitHub; never leave changes uncommitted.
