@@ -377,6 +377,22 @@ function onFilterChange(){clearTimeout(debounce);debounce=setTimeout(()=>loadEve
 ["f-camera","f-type","f-date","f-search"].forEach(id=>
   document.getElementById(id).addEventListener(id==="f-search"?"input":"change",onFilterChange));
 
+/* ---- Auto-refresh ---- */
+let autoRefresh=true;
+function refresh(){
+  if(!autoRefresh) return;
+  loadStats();
+  // Only refresh event list if user hasn't scrolled/paged deep
+  if(offset<=PAGE) loadEvents(false);
+}
+setInterval(refresh, 15000);
+
+/* pause auto-refresh while lightbox is open */
+const origOpen=openLightbox;
+openLightbox=function(ev){autoRefresh=false; origOpen(ev)};
+const origClose=closeLightbox;
+closeLightbox=function(){origClose(); autoRefresh=true};
+
 /* ---- Init ---- */
 loadStats();
 loadEvents(false);
