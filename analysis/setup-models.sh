@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
-# setup-models.sh — Install Ollama (if missing), pull LLaVA 7B,
+# setup-models.sh — Set up venv, install deps, install Ollama, pull LLaVA 7B,
 # and export YOLO to CoreML for Apple Neural Engine.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(dirname "$SCRIPT_DIR")"
+VENV="$SCRIPT_DIR/.venv"
+PIP="$VENV/bin/pip"
+PY="$VENV/bin/python3"
+
 echo "=== Wyze Wall AI Model Setup ==="
 
-# 1. Ollama
+# 1. Python venv + deps
+if [[ ! -d "$VENV" ]]; then
+  echo "Creating Python venv..."
+  python3 -m venv "$VENV"
+fi
+echo "Installing Python dependencies..."
+"$PIP" install -q -r "$SCRIPT_DIR/requirements.txt"
+
+# 2. Ollama
 if command -v ollama &>/dev/null; then
   echo "Ollama already installed: $(ollama --version 2>&1 || echo 'unknown version')"
 else
@@ -20,20 +34,20 @@ fi
 # Make sure Ollama is running
 if ! curl -sf http://localhost:11434/api/tags &>/dev/null; then
   echo "Starting Ollama..."
-  ollama serve &
+  brew services start ollama 2>/dev/null || ollama serve &
   sleep 3
 fi
 
-# 2. Pull LLaVA 7B
+# 3. Pull LLaVA 7B
 echo ""
 echo "Pulling LLaVA 7B model (this may take a while on first run)..."
 ollama pull llava:7b
 
-# 3. YOLO CoreML export
+# 4. YOLO CoreML export
 echo ""
 echo "Exporting YOLOv8n to CoreML for Apple Neural Engine..."
-pip3 install -q ultralytics coremltools
-python3 -c "
+"$PIP" install -q coremltools
+"$PY" -c "
 from ultralytics import YOLO
 model = YOLO('yolov8n.pt')
 model.export(format='coreml', nms=True)
@@ -43,4 +57,6 @@ print('CoreML export complete: yolov8n.mlpackage')
 echo ""
 echo "=== Setup complete ==="
 echo "Run the pipeline with:"
-echo "  python3 -m analysis.main --config analysis/config.json -v"
+echo "  $PY -m analysis.main --config analysis/config.json -v"
+echo "Run the dashboard with:"
+echo "  $PY -m analysis.dashboard"

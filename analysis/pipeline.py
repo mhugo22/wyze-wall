@@ -29,6 +29,7 @@ class CameraPipeline(threading.Thread):
         self.store = store
         self._stop = threading.Event()
         self._last_detect = 0.0
+        self._stream_logged = ""
 
     def stop(self):
         self._stop.set()
@@ -58,7 +59,14 @@ class CameraPipeline(threading.Thread):
             # Try base name if SD isn't available
             score, frame = self.motion.detect(hd_name)
             if frame is None:
+                if self._stream_logged != "waiting":
+                    log.info("[%s] Waiting for stream (wall must be viewing this camera)", self.cam.name)
+                    self._stream_logged = "waiting"
                 return
+
+        if self._stream_logged and self._stream_logged == "waiting":
+            log.info("[%s] Stream available, monitoring", self.cam.name)
+            self._stream_logged = "active"
 
         if score < self.cam.motion_threshold:
             return
@@ -76,8 +84,13 @@ class CameraPipeline(threading.Thread):
         if hd_frame is None:
             hd_frame = frame  # fall back to SD
 
-        # Save snapshot
+        # Save snapshot (use the frame we already have if JPEG grab fails)
         jpeg = self.motion.grab_jpeg(hd_name, 1920, 1080)
+        if jpeg is None:
+            # Encode the detection frame as JPEG
+            ok, buf = __import__("cv2").imencode(".jpg", hd_frame, [__import__("cv2").IMWRITE_JPEG_QUALITY, 85])
+            jpeg = buf.tobytes() if ok else None
+
         snap_path = None
         if jpeg:
             snap_path = self.store.save_snapshot(self.cam.name, jpeg, ts)

@@ -100,6 +100,7 @@ def run_test(base_url, duration_min, stream_interval, frame_interval, threshold,
     end = start + duration_min * 60
     last_stream_check = 0
     last_frame_check = 0
+    last_progress_log = 0
 
     try:
         while time.monotonic() < end:
@@ -143,10 +144,11 @@ def run_test(base_url, duration_min, stream_interval, frame_interval, threshold,
                     elif st.frame_checks == 1:
                         log(f"  {name}: frame grab not available (won't count toward pass/fail)")
 
-            # Progress
+            # Progress (once per minute)
             elapsed = now - start
             remaining = end - now
-            if int(elapsed) % 60 < stream_interval:
+            if now - last_progress_log >= 60:
+                last_progress_log = now
                 mins_left = int(remaining / 60)
                 live = sum(1 for s in stats.values() if s.last_stream_ok)
                 log(f"  progress: {int(elapsed/60)}m elapsed, {mins_left}m remaining, {live}/{len(stats)} live")

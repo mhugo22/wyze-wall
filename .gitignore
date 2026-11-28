@@ -3,4 +3,5 @@ bridge/
 .DS_Store
 native/
 analysis/data/
+analysis/.venv/
 *.mlpackage
