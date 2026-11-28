@@ -19,6 +19,8 @@ cd ~/wyze-wall && git pull && ./scripts/mac-native.sh
 
 It downloads go2rtc, reuses the camera list the Docker bridge already wrote (or log in at http://localhost:1984 → Add → Wyze), and starts the wall at http://localhost:8090. Keep the Terminal window open; Ctrl+C stops it.
 
+**Make it permanent:** `./scripts/mac-install.sh` installs go2rtc as a login service (starts at login, restarts on crash, logs to `native/go2rtc.log`) and can open the wall fullscreen at login. Also turn on Docker Desktop → General → *Start when you sign in*, and macOS auto-login if the Mini should come up unattended. `./scripts/mac-uninstall.sh` undoes it. After `git pull`, re-run `mac-install.sh` to pick up changes.
+
 ## Setup (Linux, or anywhere Docker has real host networking)
 
 1. Get a Wyze API key: <https://developer-api-console.wyze.com> → create key → note the **ID** and **Key**.

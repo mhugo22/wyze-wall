@@ -4,6 +4,7 @@
 # so go2rtc (which speaks Wyze's P2P protocol natively since v1.9.14) runs directly on macOS
 # and only the wall page runs in Docker.
 set -euo pipefail
+SETUP_ONLY=0; [ "${1:-}" = "--setup-only" ] && SETUP_ONLY=1
 cd "$(dirname "$0")/.."
 mkdir -p native
 
@@ -27,6 +28,8 @@ touch native/go2rtc.yaml
 # 3. stop the Docker bridge (it can't reach the cams on a Mac anyway) and start the wall
 docker compose stop wyze-bridge >/dev/null 2>&1 || true
 docker compose -f docker-compose.yml -f docker-compose.mac.yml up -d wall
+
+[ $SETUP_ONLY = 1 ] && exit 0
 
 echo
 echo "Wall:    http://localhost:${WALL_PORT:-8090}"
