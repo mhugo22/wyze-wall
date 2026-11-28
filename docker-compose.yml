@@ -2,6 +2,7 @@
 #   cp .env.example .env   (fill it in)
 #   docker compose pull && docker compose up -d
 #   open http://localhost:8090
+# On a Mac use scripts/mac-native.sh instead (Docker on macOS can't receive the cams' UDP).
 services:
   wyze-bridge:
     # Actively maintained fork of mrlt8/docker-wyze-bridge (pure Go, built on go2rtc)
@@ -28,6 +29,7 @@ services:
     network_mode: host
     environment:
       - WALL_PORT=${WALL_PORT:-8090}
+      - GO2RTC_UPSTREAM=127.0.0.1:1984
     volumes:
       - ./wall:/usr/share/nginx/html:ro
       - ./nginx.conf:/etc/nginx/templates/default.conf.template:ro

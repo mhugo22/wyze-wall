@@ -1,0 +1,10 @@
+# macOS override: go2rtc runs natively on the Mac (scripts/mac-native.sh),
+# the wall runs in Docker's normal network and reaches it through host.docker.internal.
+services:
+  wall:
+    network_mode: bridge
+    ports:
+      - "${WALL_PORT:-8090}:80"
+    environment:
+      - WALL_PORT=80
+      - GO2RTC_UPSTREAM=host.docker.internal:1984

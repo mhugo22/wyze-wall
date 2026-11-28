@@ -9,7 +9,17 @@ Wyze cams ──P2P──▶ wyze-bridge (Docker) ──go2rtc──▶ nginx "w
 - **wyze-bridge** — [IDisposable/docker-wyze-bridge](https://github.com/IDisposable/docker-wyze-bridge), the maintained fork of mrlt8's bridge. Logs into Wyze once, then pulls video straight from the cams on your LAN and re-serves it as RTSP / WebRTC / HLS.
 - **wall** — a single static page (`wall/index.html`) behind nginx. It asks the bridge's go2rtc for the camera list and plays each one with go2rtc's own low-latency player (MSE, falling back to WebRTC).
 
-## Setup (on the Mac Mini)
+## On a Mac: use `scripts/mac-native.sh`
+
+Docker Desktop runs containers in a VM behind NAT, which drops the cameras' UDP dial-back (`discovery timeout`). On a Mac, go2rtc runs natively instead (it has spoken Wyze's P2P protocol since v1.9.14) and only the wall runs in Docker:
+
+```bash
+cd ~/wyze-wall && git pull && ./scripts/mac-native.sh
+```
+
+It downloads go2rtc, reuses the camera list the Docker bridge already wrote (or log in at http://localhost:1984 → Add → Wyze), and starts the wall at http://localhost:8090. Keep the Terminal window open; Ctrl+C stops it.
+
+## Setup (Linux, or anywhere Docker has real host networking)
 
 1. Get a Wyze API key: <https://developer-api-console.wyze.com> → create key → note the **ID** and **Key**.
 2. Clone and configure:

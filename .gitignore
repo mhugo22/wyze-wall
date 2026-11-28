@@ -1,3 +1,4 @@
 .env
 bridge/
 .DS_Store
+native/
