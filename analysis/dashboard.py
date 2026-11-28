@@ -155,6 +155,13 @@ main{max-width:960px;margin:0 auto;padding:1.25rem 1rem}
   <input id="f-search" type="text" placeholder="Search classes…" style="min-width:140px">
 </div>
 
+<div id="timeline-section" style="max-width:960px;margin:1rem auto;padding:0 1rem">
+  <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem">
+    <div style="font-size:.8rem;color:var(--text2);margin-bottom:.5rem">Events — last 24 hours</div>
+    <canvas id="timeline-chart" height="80" style="width:100%"></canvas>
+  </div>
+</div>
+
 <main id="event-list"></main>
 
 <div class="lightbox" id="lightbox">
@@ -377,11 +384,75 @@ function onFilterChange(){clearTimeout(debounce);debounce=setTimeout(()=>loadEve
 ["f-camera","f-type","f-date","f-search"].forEach(id=>
   document.getElementById(id).addEventListener(id==="f-search"?"input":"change",onFilterChange));
 
+/* ---- Timeline chart ---- */
+async function loadTimeline(){
+  try{
+    const data=await fetchJSON("/api/events/timeline");
+    const canvas=document.getElementById("timeline-chart");
+    if(!canvas||!data.length) return;
+    const ctx=canvas.getContext("2d");
+    const W=canvas.width=canvas.offsetWidth*2;
+    const H=canvas.height=160;
+    ctx.clearRect(0,0,W,H);
+
+    // Build hour buckets for last 24h
+    const now=new Date();
+    const hours=[];
+    for(let i=23;i>=0;i--){
+      const d=new Date(now);d.setHours(d.getHours()-i,0,0,0);
+      hours.push(d.toISOString().slice(0,13)+":00");
+    }
+
+    // Aggregate per hour
+    const counts={};
+    let maxCount=1;
+    hours.forEach(h=>counts[h]=0);
+    data.forEach(d=>{
+      const h=d.hour;
+      if(counts[h]!==undefined) counts[h]+=d.count;
+    });
+    Object.values(counts).forEach(c=>{if(c>maxCount) maxCount=c;});
+
+    const barW=Math.floor((W-60)/24)-2;
+    const baseY=H-25;
+    const maxH=baseY-15;
+
+    // Bars
+    hours.forEach((h,i)=>{
+      const c=counts[h]||0;
+      const x=30+i*(barW+2);
+      const bh=Math.max(c>0?2:0, (c/maxCount)*maxH);
+      const det=data.filter(d=>d.hour===h).reduce((s,d)=>s+(d.detections||0),0);
+
+      // Motion bar (blue)
+      ctx.fillStyle=det>0?"#f77f00":"#4361ee";
+      ctx.fillRect(x,baseY-bh,barW,bh);
+
+      // Hour label every 3 hours
+      if(i%3===0){
+        ctx.fillStyle="#8892a4";
+        ctx.font="18px system-ui";
+        ctx.textAlign="center";
+        ctx.fillText(h.slice(11,16),x+barW/2,H-4);
+      }
+    });
+
+    // Y axis
+    ctx.fillStyle="#8892a4";
+    ctx.font="18px system-ui";
+    ctx.textAlign="right";
+    ctx.fillText(maxCount,25,20);
+    ctx.fillText("0",25,baseY);
+
+  }catch(e){console.error("timeline",e)}
+}
+
 /* ---- Auto-refresh ---- */
 let autoRefresh=true;
 function refresh(){
   if(!autoRefresh) return;
   loadStats();
+  loadTimeline();
   // Only refresh event list if user hasn't scrolled/paged deep
   if(offset<=PAGE) loadEvents(false);
 }
@@ -395,6 +466,7 @@ closeLightbox=function(){origClose(); autoRefresh=true};
 
 /* ---- Init ---- */
 loadStats();
+loadTimeline();
 loadEvents(false);
 
 })();
@@ -432,6 +504,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._serve_event(int(m.group(1)))
         elif path.startswith("/api/snapshots/"):
             self._serve_snapshot(path)
+        elif path == "/api/events/timeline":
+            self._serve_timeline(qs)
         else:
             self._send_error(HTTPStatus.NOT_FOUND, "Not found")
 
@@ -515,6 +589,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.NOT_FOUND, "Event not found")
             return
         self._send_json(dict(row))
+
+    def _serve_timeline(self, qs: dict):
+        """Events per hour per camera for the last 24 hours."""
+        with self._db() as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("""
+                SELECT camera,
+                       strftime('%Y-%m-%d %H:00', timestamp) AS hour,
+                       COUNT(*) AS count,
+                       SUM(CASE WHEN type='detection' THEN 1 ELSE 0 END) AS detections,
+                       AVG(motion_score) AS avg_motion
+                FROM events
+                WHERE timestamp >= datetime('now', '-24 hours')
+                GROUP BY camera, hour
+                ORDER BY hour
+            """).fetchall()
+        self._send_json([dict(r) for r in rows])
 
     def _serve_snapshot(self, path: str):
         # Path is /api/snapshots/<snapshot_path>

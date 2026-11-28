@@ -30,6 +30,8 @@ class CameraPipeline(threading.Thread):
         self._stop = threading.Event()
         self._last_detect = 0.0
         self._stream_logged = ""
+        self._tick_count = 0
+        self._last_heartbeat = 0.0
 
     def stop(self):
         self._stop.set()
@@ -67,6 +69,13 @@ class CameraPipeline(threading.Thread):
         if self._stream_logged and self._stream_logged == "waiting":
             log.info("[%s] Stream available, monitoring", self.cam.name)
             self._stream_logged = "active"
+
+        self._tick_count += 1
+        now_mono = time.monotonic()
+        # Heartbeat every 5 minutes so we know the pipeline is alive
+        if now_mono - self._last_heartbeat >= 300:
+            self._last_heartbeat = now_mono
+            log.info("[%s] heartbeat: %d ticks, motion=%.2f%%", self.cam.name, self._tick_count, score)
 
         if score < self.cam.motion_threshold:
             return
