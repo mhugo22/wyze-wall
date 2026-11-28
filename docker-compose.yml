@@ -24,10 +24,10 @@ services:
     restart: unless-stopped
     depends_on:
       - wyze-bridge
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # reach the host-networked bridge
-    ports:
-      - "${WALL_PORT:-8090}:80"
+    # Same host network as the bridge, so nginx reaches it on 127.0.0.1.
+    network_mode: host
+    environment:
+      - WALL_PORT=${WALL_PORT:-8090}
     volumes:
       - ./wall:/usr/share/nginx/html:ro
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx.conf:/etc/nginx/templates/default.conf.template:ro
