@@ -24,6 +24,10 @@ _ACTIVE_POLL_INTERVAL = 30
 
 
 class MotionDetector:
+    # Motion scores above this are almost certainly reconnect artifacts
+    # (full-frame diff when stream reconnects after a gap)
+    MAX_REAL_MOTION = 40.0
+
     def __init__(self, cfg: PipelineConfig):
         self._base = cfg.go2rtc_url.rstrip("/")
         self._rtsp_base = cfg.go2rtc_url.replace("http://", "rtsp://").replace(":1984", ":8554")
@@ -55,6 +59,13 @@ class MotionDetector:
                     log.info("Streams now active: %s", ", ".join(sorted(added)))
                 if removed:
                     log.info("Streams went idle: %s", ", ".join(sorted(removed)))
+                # Clear stale previous frames for newly active streams
+                # so the first frame after reconnect doesn't produce a
+                # giant diff against a frame from before the disconnect
+                if added:
+                    with self._lock:
+                        for name in added:
+                            self._prev_frames.pop(name, None)
                 self._active = active
         except Exception:
             pass  # keep previous cached set
@@ -127,5 +138,10 @@ class MotionDetector:
         motion_pixels = np.count_nonzero(thresh)
         total_pixels = thresh.shape[0] * thresh.shape[1]
         score = (motion_pixels / total_pixels) * 100.0
+
+        # Scores above MAX_REAL_MOTION are reconnect artifacts — treat as no motion
+        if score > self.MAX_REAL_MOTION:
+            log.debug("Ignoring reconnect artifact for %s: %.1f%%", camera, score)
+            return 0.0, frame
 
         return score, frame
