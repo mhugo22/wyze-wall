@@ -15,11 +15,11 @@
   html, body { margin: 0; height: 100%; background: #000; color: #eee;
     font: 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
   body { display: flex; flex-direction: column; }
-  #grid { flex: 1; min-height: 0; display: grid; gap: var(--gap); padding: var(--gap);
-    width: 100%; align-content: center; justify-content: center; }
+  #grid { flex: 1; min-height: 0; display: grid; gap: var(--gap); width: 100%; padding: var(--gap);
+    align-content: center; justify-content: center; }
 
   .tile { position: relative; background: #111 center/cover no-repeat; border-radius: 4px; overflow: hidden;
-    cursor: pointer; min-width: 0; min-height: 0; aspect-ratio: 16/9; }
+    cursor: pointer; min-width: 0; min-height: 0; }
   .tile cam-video, .tile cam-video video { position: absolute; inset: 0; width: 100% !important; height: 100% !important; }
   .tile video { object-fit: var(--fit); background: transparent; }
   .label { position: absolute; left: 8px; bottom: 6px; z-index: 2; padding: 2px 8px; border-radius: 10px;
@@ -159,23 +159,19 @@ function layout() {
   const gt = gridTiles();
   offBar.classList.toggle('has', tiles.some(isOff));
   gt.forEach((t, i) => t.el.querySelector('.num').textContent = i < 9 ? i + 1 : '');
-  const n = gt.length || 1;
-  const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gap')) || 3;
-  const W = (grid.clientWidth || innerWidth) - gap * 2;    // subtract padding
-  const H = (grid.clientHeight || innerHeight) - gap * 2;
+  const n = gt.length || 1, gap = 3, pad = gap;
+  const W = (grid.clientWidth || innerWidth) - 2 * pad;
+  const H = (grid.clientHeight || innerHeight) - 2 * pad;
   const ar = 16 / 9;
-  let bestCols = 1, bestW = 0;
+  let bestCols = 1, bestTileW = 0;
   for (let c = 1; c <= n; c++) {
     const r = Math.ceil(n / c);
-    const availW = (W - gap * (c - 1)) / c;
-    const availH = (H - gap * (r - 1)) / r;
-    const tileW = Math.min(availW, availH * ar);
-    if (tileW > bestW) { bestW = tileW; bestCols = c; }
+    const tw = Math.min((W - gap * (c - 1)) / c, ((H - gap * (r - 1)) / r) * ar);
+    if (tw > bestTileW) { bestTileW = tw; bestCols = c; }
   }
   const rows = Math.ceil(n / bestCols);
-  const tileH = bestW / ar;
-  grid.style.gridTemplateColumns = `repeat(${bestCols}, ${Math.floor(bestW)}px)`;
-  grid.style.gridTemplateRows = `repeat(${rows}, ${Math.floor(tileH)}px)`;
+  grid.style.gridTemplateColumns = `repeat(${bestCols}, ${Math.floor(bestTileW)}px)`;
+  grid.style.gridTemplateRows = `repeat(${rows}, ${Math.floor(bestTileW / ar)}px)`;
 }
 
 // move one tile into the right container, keeping config order, without disturbing the others
