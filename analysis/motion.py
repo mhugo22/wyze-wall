@@ -28,6 +28,9 @@ _ACTIVE_POLL_INTERVAL = 30
 class MotionDetector:
     # Motion scores above this are almost certainly reconnect artifacts
     MAX_REAL_MOTION = 40.0
+    # After N consecutive frame grab failures, back off for this many seconds
+    _FAIL_BACKOFF_AFTER = 5
+    _FAIL_BACKOFF_SECS = 60
 
     def __init__(self, cfg: PipelineConfig):
         self._base = cfg.go2rtc_url.rstrip("/")
@@ -35,6 +38,8 @@ class MotionDetector:
         self._lock = threading.Lock()
         self._active: set[str] = set()
         self._active_last_poll: float = 0
+        self._fail_count: dict[str, int] = {}
+        self._fail_until: dict[str, float] = {}
 
     def _refresh_active(self):
         """Poll go2rtc API for streams with active consumers."""
@@ -77,17 +82,36 @@ class MotionDetector:
         if not self.is_active(camera):
             return None
 
+        # Back off from cameras with persistent frame grab failures
+        now = time.monotonic()
+        if now < self._fail_until.get(camera, 0):
+            return None
+
         url = f"{self._base}/api/frame.jpeg?src={camera}&w={w}&h={h}"
         try:
             req = Request(url)
-            with urlopen(req, timeout=5) as r:
+            with urlopen(req, timeout=8) as r:
                 jpeg_bytes = r.read()
+            if not jpeg_bytes:
+                self._record_fail(camera)
+                return None
             arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
             frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if frame is not None:
+                self._fail_count[camera] = 0  # reset on success
             return frame
         except (URLError, Exception) as e:
-            log.debug("Frame grab failed for %s: %s", camera, e)
+            self._record_fail(camera)
             return None
+
+    def _record_fail(self, camera: str):
+        count = self._fail_count.get(camera, 0) + 1
+        self._fail_count[camera] = count
+        if count >= self._FAIL_BACKOFF_AFTER:
+            self._fail_until[camera] = time.monotonic() + self._FAIL_BACKOFF_SECS
+            log.info("Backing off %s for %ds after %d consecutive failures",
+                     camera, self._FAIL_BACKOFF_SECS, count)
+            self._fail_count[camera] = 0
 
     def grab_jpeg(self, camera: str, w: int = 640, h: int = 360) -> bytes | None:
         """Grab a JPEG frame via go2rtc HTTP API."""
@@ -97,8 +121,8 @@ class MotionDetector:
         url = f"{self._base}/api/frame.jpeg?src={camera}&w={w}&h={h}"
         try:
             req = Request(url)
-            with urlopen(req, timeout=5) as r:
-                return r.read()
+            with urlopen(req, timeout=8) as r:
+                return r.read() or None
         except (URLError, Exception) as e:
             log.debug("JPEG grab failed for %s: %s", camera, e)
             return None
