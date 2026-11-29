@@ -83,10 +83,13 @@ class MotionDetector:
 
         url = f"{self._rtsp_base}/{camera}"
         try:
-            cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+            # Timeouts must be set BEFORE opening — the constructor starts the
+            # connection immediately, so we use the two-step open pattern.
+            cap = cv2.VideoCapture()
+            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
+            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000)
-            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000)
+            cap.open(url, cv2.CAP_FFMPEG)
             if not cap.isOpened():
                 log.debug("RTSP open failed for %s", camera)
                 return None

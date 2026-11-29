@@ -14,6 +14,11 @@ import os
 import signal
 import sys
 
+# Suppress noisy ffmpeg/OpenCV warnings BEFORE cv2 is imported
+# (the ffmpeg backend reads these at load time)
+os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
+os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"  # AV_LOG_QUIET
+
 from .config import PipelineConfig
 from .describer import SceneDescriber
 from .detector import ObjectDetector
@@ -35,10 +40,6 @@ def main():
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="Verbose logging")
     args = parser.parse_args()
-
-    # Suppress noisy ffmpeg/OpenCV warnings (h264 missing reference, RTSP warnings)
-    os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
-    os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"  # AV_LOG_QUIET
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
