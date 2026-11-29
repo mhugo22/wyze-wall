@@ -4,22 +4,24 @@ Fullscreen grid of Matt's Wyze cameras, running on his **Mac Mini** (macOS, Appl
 Repo: github.com/mhugo22/wyze-wall (private). Commit and push every change.
 
 ## How it runs on the Mac (current, working)
-- **go2rtc runs natively on macOS**, not in Docker. Docker Desktop's VM sits behind NAT and drops the
-  cameras' UDP dial-back, so every TUTK stream failed with `discovery timeout` — even with Docker Desktop
-  host networking turned on. go2rtc ≥ v1.9.14 speaks Wyze P2P natively (`wyze://IP?uid=…&enr=…` streams).
-  - Binary + config + log live in `native/` (gitignored — contains camera keys): `native/go2rtc`,
-    `native/go2rtc.yaml`, `native/go2rtc.log`.
-  - Installed as a LaunchAgent `com.mhugo22.wyzewall.go2rtc` by `scripts/mac-install.sh`
-    (RunAtLoad + KeepAlive). Restart: `launchctl kickstart -k gui/$(id -u)/com.mhugo22.wyzewall.go2rtc`.
-  - Optional LaunchAgent `com.mhugo22.wyzewall.open` runs `scripts/open-wall.sh` at login.
-  - `scripts/mac-uninstall.sh` removes both. `scripts/mac-native.sh` runs go2rtc in the foreground instead.
-  - go2rtc UI/API: http://localhost:1984 (Add → Wyze to (re)load cameras).
+- **wyze-bridge runs natively on macOS** (IDisposable/docker-wyze-bridge v4.7.0-dev, built from Go source).
+  It manages go2rtc as a subprocess and handles camera discovery, TUTK connections, IP resolution, and
+  TUTK→WebRTC auto-fallback. This replaced the standalone go2rtc LaunchAgent which had persistent TUTK
+  reliability issues (OOO packet loss, discovery timeouts, zombie sessions).
+  - Binary at `~/wyze-bridge-native/wyze-bridge`, go2rtc symlinked from `native/go2rtc`.
+  - Config: `~/wyze-bridge-native/.env` (Wyze creds + BRIDGE_IP). go2rtc config auto-generated at
+    `~/wyze-bridge-native/local/config/go2rtc.yaml` from Wyze API camera discovery.
+  - Installed as LaunchAgent `com.mhugo22.wyzewall.bridge` by `scripts/install-bridge.sh`
+    (RunAtLoad + KeepAlive). Restart: `launchctl kickstart -k gui/$(id -u)/com.mhugo22.wyzewall.bridge`.
+  - Bridge WebUI: http://localhost:5080. go2rtc API: http://localhost:1984.
+  - Logs: `~/wyze-bridge-native/local/wyze-bridge.log`.
+  - `TUTK_FALLBACK_THRESHOLD=5` — after 5 TUTK failures, auto-switches camera to WebRTC (cloud relay).
+  - Camera IPs auto-discovered from Wyze API (no manual go2rtc.yaml maintenance).
+  - Old standalone go2rtc: `native/go2rtc.yaml` still exists but is no longer used. The bridge generates
+    its own config. Old LaunchAgent `com.mhugo22.wyzewall.go2rtc` should be unloaded.
 - **The wall** = nginx container (`docker compose -f docker-compose.yml -f docker-compose.mac.yml up -d wall`)
   serving `wall/` on :8090 and proxying `/go2rtc/` → `host.docker.internal:1984`.
   `nginx.conf` is an envsubst template (`${WALL_PORT}`, `${GO2RTC_UPSTREAM}`).
-- The `wyze-bridge` service (IDisposable/docker-wyze-bridge) in docker-compose.yml is only useful on real Linux
-  with host networking. On the Mac it is stopped; it was used once to log in and generate the camera config
-  that `mac-native.sh` copied from `bridge/config/go2rtc.yaml`. `.env` holds Wyze creds (gitignored).
 
 ## The page (`wall/index.html`, single file, no build)
 - Loads go2rtc's `video-rtc.js` through the proxy, wraps it as `<cam-video>` (MSE then WebRTC).
