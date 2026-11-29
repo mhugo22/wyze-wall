@@ -31,6 +31,12 @@
   .hd { display: none; font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 3px;
     background: rgba(255,180,0,.85); color: #000; letter-spacing: .04em; }
   .tile.focused .hd { display: inline; }
+  .det { display: none; font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 3px;
+    letter-spacing: .03em; animation: det-fade 10s forwards; }
+  .det.active { display: inline; }
+  .det.det-motion { background: rgba(67,97,238,.8); color: #fff; }
+  .det.det-detection { background: rgba(247,127,0,.9); color: #fff; }
+  @keyframes det-fade { 0%,70% { opacity: 1; } 100% { opacity: 0; } }
 
   /* offline strip: small, dim, out of the way */
   #offline { display: none; flex: none; gap: 6px; padding: 2px 6px 5px; flex-wrap: wrap; align-items: center; }
@@ -178,7 +184,7 @@ function makeTile(name, startOffline) {
   const el = document.createElement('div');
   el.className = 'tile'; el.dataset.name = name;
   el.innerHTML = `<div class="label"><span class="dot"></span><span>${pretty(name)}</span>
-    <span class="hd">HD</span><span class="num"></span><span class="note"></span></div>`;
+    <span class="hd">HD</span><span class="det" title=""></span><span class="num"></span><span class="note"></span></div>`;
   const t = { el, name, video: null, state: 'connecting', attachAt: 0, lastTime: -1, lastProgress: 0, nextRetry: 0 };
   el.onclick = () => {
     if (isOff(t)) { if (t.state === 'offline') probe(t); return; }
@@ -343,6 +349,34 @@ await loadConfig();
 await build();
 setInterval(build, 60000);  // pick up added / removed cameras
 if (cfg.rotateSeconds > 0) setInterval(() => focusedTile && step(1), cfg.rotateSeconds * 1000);
+
+// Poll pipeline live status for detection indicators on tiles
+(async function pollDetections() {
+  const STALE_MS = 60000; // hide indicators older than 60s
+  async function poll() {
+    try {
+      const r = await fetch('/api/live', { cache: 'no-store' });
+      if (!r.ok) return;
+      const data = await r.json();
+      const now = Date.now();
+      for (const t of tiles) {
+        const info = data[t.name];
+        const det = t.el.querySelector('.det');
+        if (!det) continue;
+        if (info && (now - new Date(info.ts).getTime()) < STALE_MS) {
+          det.className = `det active det-${info.type}`;
+          det.textContent = info.type === 'detection' ? info.classes.join(', ') || 'detected' : 'motion';
+          det.title = `${info.type} · ${info.motion}% · ${new Date(info.ts).toLocaleTimeString()}`;
+        } else {
+          det.className = 'det';
+          det.textContent = '';
+        }
+      }
+    } catch {}
+  }
+  setInterval(poll, 10000);
+  setTimeout(poll, 3000); // initial poll after page loads
+})();
 </script>
 </body>
 </html>

@@ -10,6 +10,9 @@ from typing import Optional
 
 from .config import PipelineConfig
 
+# Live status file polled by the wall page for detection indicators
+_STATUS_FILE = "analysis/data/live_status.json"
+
 log = logging.getLogger(__name__)
 
 # Auto-prune events older than this many days
@@ -72,7 +75,37 @@ class EventStore:
                     (camera, ts.isoformat(), event_type, det_json, description,
                      snapshot_path, motion_score)
                 )
-                return cur.lastrowid
+                event_id = cur.lastrowid
+
+        # Update live status file for wall page indicators
+        self._update_live_status(camera, event_type, detections, motion_score, ts)
+        return event_id
+
+    def _update_live_status(self, camera: str, event_type: str,
+                            detections: Optional[list], motion_score: Optional[float],
+                            ts: datetime):
+        """Write per-camera latest event info to a JSON file for the wall page."""
+        status_path = Path(_STATUS_FILE)
+        try:
+            existing = json.loads(status_path.read_text()) if status_path.exists() else {}
+        except Exception:
+            existing = {}
+
+        classes = []
+        if detections:
+            classes = [d.get("class", "") for d in detections if d.get("class")]
+
+        existing[camera] = {
+            "type": event_type,
+            "motion": round(motion_score or 0, 1),
+            "classes": classes,
+            "ts": ts.isoformat(),
+        }
+
+        try:
+            status_path.write_text(json.dumps(existing))
+        except Exception:
+            pass
 
     def recent_events(self, camera: Optional[str] = None, limit: int = 20) -> list[dict]:
         """Fetch recent events, newest first."""

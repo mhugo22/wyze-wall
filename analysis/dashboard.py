@@ -557,6 +557,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._serve_snapshot(path)
         elif path == "/api/events/timeline":
             self._serve_timeline(qs)
+        elif path == "/api/live":
+            self._serve_live_status()
         else:
             self._send_error(HTTPStatus.NOT_FOUND, "Not found")
 
@@ -672,6 +674,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 ORDER BY hour
             """).fetchall()
         self._send_json([dict(r) for r in rows])
+
+    def _serve_live_status(self):
+        """Serve the live per-camera status file for wall page indicators."""
+        status_path = Path("analysis/data/live_status.json")
+        if status_path.exists():
+            try:
+                data = json.loads(status_path.read_text())
+                self._send_json(data)
+                return
+            except Exception:
+                pass
+        self._send_json({})
 
     def _serve_snapshot(self, path: str):
         # Path is /api/snapshots/<snapshot_path>
