@@ -56,14 +56,23 @@ LAN is 192.168.68.x (mesh Wi-Fi).
   frame grabs, reports per-camera uptime %, stalls, PASS/FAIL. Writes `tests/stability-*.log`.
 
 ## AI analysis pipeline (`analysis/`)
-- Local pipeline: motion detection (frame differencing via RTSP) → YOLO object detection → LLaVA scene description.
-- **RTSP constraint**: go2rtc won't lazy-start TUTK connections for RTSP. The pipeline can only monitor
-  cameras that have an active consumer (the wall page viewing them). It polls `GET /api/streams` every 30s
-  to discover which streams have consumers, and only attempts RTSP for those. Cameras not being viewed are
-  logged once as "Waiting for stream" and re-checked automatically.
+- Local pipeline: motion detection (HTTP frame differencing) → YOLO object detection → LLaVA scene description.
+- **Frame grabs via HTTP**: Uses go2rtc's `/api/frame.jpeg` endpoint instead of RTSP. Requires ffmpeg in
+  go2rtc's PATH (set via LaunchAgent EnvironmentVariables). Only works for streams with active consumers
+  (the wall page viewing them). Polls `GET /api/streams` every 30s to discover active streams.
+- **Resilience**: Exponential backoff per camera (30s → 60s → 120s → 300s cap) after 3 consecutive frame
+  grab failures. If ALL cameras fail for 5+ minutes, automatically restarts go2rtc via launchctl to clear
+  OOO packet loss state (10-minute cooldown between restarts). Backoff resets when streams cycle or after
+  restart. Reconnect artifacts (>40% motion score) are filtered out.
+- **Night mode**: Skips YOLO when mean frame brightness < 40 (IR/dark frames).
+- **Bbox burn-in**: YOLO bounding boxes are drawn on saved snapshots.
+- **Live indicators**: Pipeline writes `analysis/data/live_status.json` after each event; wall page polls
+  `/api/live` every 10s to show colored badges (blue=motion, orange=detection) on tiles.
+- **Retention**: Auto-prunes events and snapshots older than 30 days (hourly check).
+- **Watchdog**: Main thread restarts dead pipeline threads (hourly check).
 - Runs on Apple Silicon: YOLO uses MPS GPU (~23ms inference). CoreML export fails on Python 3.14
   (coremltools `BlobWriter not loaded`). LLaVA 7B via Ollama.
-- `python3 -m analysis.main --config analysis/config.json -v` — spawns a thread per camera.
+- `analysis/.venv/bin/python -m analysis.main --config analysis/config.json -v` — spawns a thread per camera.
 - `--no-detect` skips YOLO, `--no-describe` skips LLaVA (motion-only mode).
 - Events stored in SQLite (`analysis/data/events.db`), snapshots in `analysis/data/snapshots/`.
 - `bash analysis/setup-models.sh` — creates venv, installs deps, installs Ollama, pulls LLaVA 7B.
@@ -73,9 +82,13 @@ LAN is 192.168.68.x (mesh Wi-Fi).
 - `python3 -m analysis.dashboard --port 8091` — stdlib HTTP server on :8091.
 - Dark-themed SPA: card-based event timeline with camera color badges, motion score bars, YOLO detection
   confidence bars, LLaVA descriptions, snapshot thumbnails with lightbox.
+- Lightbox: canvas overlay draws YOLO bounding boxes (scaled to displayed image). Delete button removes
+  event + snapshot. Info panel shows all event metadata.
 - Filters: camera, event type (motion/detection), date, free-text class search. Pagination (30/page).
 - Stats bar: total events, today's count, active cameras.
-- API: `GET /api/events`, `GET /api/events/stats`, `GET /api/events/:id`, `GET /api/snapshots/...`.
+- API: `GET /api/events`, `GET /api/events/stats`, `GET /api/events/:id`, `DELETE /api/events/:id`,
+  `GET /api/snapshots/...`, `GET /api/live` (live detection status).
+- Proxied through nginx at `/events/` and `/api/events`, `/api/live`, `/api/snapshots/`.
 - Auto-creates the DB table on startup, works before the pipeline has run.
 
 ## LaunchAgents
