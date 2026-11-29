@@ -13,6 +13,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 
 # Suppress noisy ffmpeg/OpenCV warnings BEFORE cv2 is imported
 # (the ffmpeg backend reads these at load time)
@@ -80,9 +81,15 @@ def main():
 
     log.info("All %d pipelines running. Ctrl+C to stop.", len(pipelines))
 
+    # Run initial prune, then daily
+    store.prune()
+
     # Graceful shutdown
+    stop_event = threading.Event()
+
     def shutdown(sig, frame):
         log.info("Shutting down...")
+        stop_event.set()
         for p in pipelines:
             p.stop()
         for p in pipelines:
@@ -93,10 +100,22 @@ def main():
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
-    # Block main thread
+    # Main thread: run daily prune + watchdog
     try:
-        for p in pipelines:
-            p.join()
+        while not stop_event.is_set():
+            stop_event.wait(3600)  # check hourly
+            if stop_event.is_set():
+                break
+            # Daily prune
+            store.prune()
+            # Watchdog: restart dead pipeline threads
+            for i, p in enumerate(pipelines):
+                if not p.is_alive():
+                    cam_cfg = list(cfg.cameras.values())[i]
+                    log.warning("[%s] Pipeline thread died, restarting", cam_cfg.name)
+                    new_p = CameraPipeline(cam_cfg, cfg, motion, detector, describer, store)
+                    new_p.start()
+                    pipelines[i] = new_p
     except KeyboardInterrupt:
         shutdown(None, None)
 

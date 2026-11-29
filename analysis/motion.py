@@ -1,16 +1,18 @@
-"""Motion detection via frame differencing on go2rtc RTSP streams.
+"""Motion detection via frame differencing on go2rtc HTTP snapshots.
 
-Uses RTSP to grab single frames from go2rtc. RTSP only works for streams
-that have an active consumer (the wall page viewing them) — go2rtc won't
-lazy-start a TUTK connection for RTSP alone. We poll the go2rtc API to
-discover which streams are active, and only attempt RTSP for those.
+Uses go2rtc's /api/frame.jpeg endpoint to grab frames over HTTP instead of
+RTSP. This avoids all OpenCV ffmpeg RTSP timeout issues and is simpler.
+Frames are only available for streams with active consumers (the wall page
+viewing them) — we poll /api/streams to discover which are active.
 """
 
 import json
 import logging
 import threading
 import time
+from io import BytesIO
 from urllib.request import urlopen, Request
+from urllib.error import URLError
 
 import cv2
 import numpy as np
@@ -25,20 +27,17 @@ _ACTIVE_POLL_INTERVAL = 30
 
 class MotionDetector:
     # Motion scores above this are almost certainly reconnect artifacts
-    # (full-frame diff when stream reconnects after a gap)
     MAX_REAL_MOTION = 40.0
 
     def __init__(self, cfg: PipelineConfig):
         self._base = cfg.go2rtc_url.rstrip("/")
-        self._rtsp_base = cfg.go2rtc_url.replace("http://", "rtsp://").replace(":1984", ":8554")
         self._prev_frames: dict[str, np.ndarray] = {}
         self._lock = threading.Lock()
-        # Cached set of stream names with active consumers
         self._active: set[str] = set()
         self._active_last_poll: float = 0
 
     def _refresh_active(self):
-        """Poll go2rtc API for streams with active consumers. Cached for _ACTIVE_POLL_INTERVAL."""
+        """Poll go2rtc API for streams with active consumers."""
         now = time.monotonic()
         if now - self._active_last_poll < _ACTIVE_POLL_INTERVAL:
             return
@@ -60,15 +59,13 @@ class MotionDetector:
                 if removed:
                     log.info("Streams went idle: %s", ", ".join(sorted(removed)))
                 # Clear stale previous frames for newly active streams
-                # so the first frame after reconnect doesn't produce a
-                # giant diff against a frame from before the disconnect
                 if added:
                     with self._lock:
                         for name in added:
                             self._prev_frames.pop(name, None)
                 self._active = active
         except Exception:
-            pass  # keep previous cached set
+            pass
 
     def is_active(self, camera: str) -> bool:
         """Check if a stream has active consumers (wall is viewing it)."""
@@ -76,47 +73,40 @@ class MotionDetector:
         return camera in self._active
 
     def grab_frame(self, camera: str, w: int = 640, h: int = 360) -> np.ndarray | None:
-        """Grab a single frame via RTSP. Returns None if the stream isn't available."""
-        # Only attempt RTSP for streams with active consumers
+        """Grab a single frame via go2rtc HTTP API. Returns None if unavailable."""
         if not self.is_active(camera):
             return None
 
-        url = f"{self._rtsp_base}/{camera}"
+        url = f"{self._base}/api/frame.jpeg?src={camera}&w={w}&h={h}"
         try:
-            # Timeouts must be set BEFORE opening — the constructor starts the
-            # connection immediately, so we use the two-step open pattern.
-            cap = cv2.VideoCapture()
-            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
-            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            cap.open(url, cv2.CAP_FFMPEG)
-            if not cap.isOpened():
-                log.debug("RTSP open failed for %s", camera)
-                return None
-            ret, frame = cap.read()
-            cap.release()
-            if not ret or frame is None:
-                return None
-            if w and h and (frame.shape[1] != w or frame.shape[0] != h):
-                frame = cv2.resize(frame, (w, h))
+            req = Request(url)
+            with urlopen(req, timeout=5) as r:
+                jpeg_bytes = r.read()
+            arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+            frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
             return frame
-        except Exception as e:
-            log.debug("RTSP grab failed for %s: %s", camera, e)
+        except (URLError, Exception) as e:
+            log.debug("Frame grab failed for %s: %s", camera, e)
             return None
 
     def grab_jpeg(self, camera: str, w: int = 640, h: int = 360) -> bytes | None:
-        """Grab a frame via RTSP and encode as JPEG bytes."""
-        frame = self.grab_frame(camera, w, h)
-        if frame is None:
+        """Grab a JPEG frame via go2rtc HTTP API."""
+        if not self.is_active(camera):
             return None
-        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        return buf.tobytes() if ok else None
+
+        url = f"{self._base}/api/frame.jpeg?src={camera}&w={w}&h={h}"
+        try:
+            req = Request(url)
+            with urlopen(req, timeout=5) as r:
+                return r.read()
+        except (URLError, Exception) as e:
+            log.debug("JPEG grab failed for %s: %s", camera, e)
+            return None
 
     def detect(self, camera: str, w: int = 640, h: int = 360) -> tuple[float, np.ndarray | None]:
         """Frame differencing: returns (motion_score_pct, current_frame).
 
-        motion_score_pct is the percentage of pixels that changed significantly.
-        Returns (0.0, frame) on the first call for a camera (no previous frame to compare).
+        Returns (0.0, frame) on the first call for a camera (no previous frame).
         Returns (-1.0, None) if the frame grab failed.
         """
         frame = self.grab_frame(camera, w, h)
@@ -142,7 +132,6 @@ class MotionDetector:
         total_pixels = thresh.shape[0] * thresh.shape[1]
         score = (motion_pixels / total_pixels) * 100.0
 
-        # Scores above MAX_REAL_MOTION are reconnect artifacts — treat as no motion
         if score > self.MAX_REAL_MOTION:
             log.debug("Ignoring reconnect artifact for %s: %.1f%%", camera, score)
             return 0.0, frame

@@ -5,11 +5,17 @@ import threading
 import time
 from datetime import datetime
 
+import cv2
+import numpy as np
+
 from .config import CameraConfig, PipelineConfig
 from .describer import SceneDescriber
 from .detector import ObjectDetector
 from .motion import MotionDetector
 from .storage import EventStore
+
+# Mean brightness below this → too dark for YOLO (IR night mode)
+_NIGHT_BRIGHTNESS_THRESHOLD = 40
 
 log = logging.getLogger(__name__)
 
@@ -93,29 +99,37 @@ class CameraPipeline(threading.Thread):
         if hd_frame is None:
             hd_frame = frame  # fall back to SD
 
-        # Save snapshot (use the frame we already have if JPEG grab fails)
-        jpeg = self.motion.grab_jpeg(hd_name, 1920, 1080)
-        if jpeg is None:
-            # Encode the detection frame as JPEG
-            ok, buf = __import__("cv2").imencode(".jpg", hd_frame, [__import__("cv2").IMWRITE_JPEG_QUALITY, 85])
-            jpeg = buf.tobytes() if ok else None
+        # Check brightness — skip YOLO on dark frames (night/IR mode)
+        brightness = np.mean(cv2.cvtColor(hd_frame, cv2.COLOR_BGR2GRAY))
+        is_dark = brightness < _NIGHT_BRIGHTNESS_THRESHOLD
+
+        # Object detection (skip if too dark — YOLO can't see anything useful)
+        detections = []
+        if self.detector and not is_dark:
+            detections = self.detector.detect(hd_frame, self.cam.detect_classes)
+            if detections:
+                log.info("[%s] Detected: %s", self.cam.name,
+                         ", ".join(f"{d['class']}({d['confidence']})" for d in detections))
+        elif is_dark and self.detector:
+            log.debug("[%s] Skipping YOLO (dark frame, brightness=%.0f)", self.cam.name, brightness)
+
+        # Burn bounding boxes into the frame before saving snapshot
+        annotated = hd_frame.copy() if detections else hd_frame
+        if detections:
+            self._draw_boxes(annotated, detections)
+
+        # Save snapshot
+        ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        jpeg = buf.tobytes() if ok else None
 
         snap_path = None
         if jpeg:
             snap_path = self.store.save_snapshot(self.cam.name, jpeg, ts)
 
-        # Object detection
-        detections = []
-        if self.detector:
-            detections = self.detector.detect(hd_frame, self.cam.detect_classes)
-            if detections:
-                log.info("[%s] Detected: %s", self.cam.name,
-                         ", ".join(f"{d['class']}({d['confidence']})" for d in detections))
-
         # Scene description (only if interesting detections and describer available)
         description = None
         if self.describer and self.cam.describe and detections:
-            description = self.describer.describe(hd_frame)
+            description = self.describer.describe(hd_frame)  # use clean frame for LLaVA
             if description:
                 log.info("[%s] Scene: %s", self.cam.name, description)
 
@@ -130,3 +144,23 @@ class CameraPipeline(threading.Thread):
             motion_score=score,
             ts=ts,
         )
+
+    @staticmethod
+    def _draw_boxes(frame: np.ndarray, detections: list[dict]):
+        """Burn YOLO bounding boxes + labels into the frame."""
+        colors = [
+            (67, 97, 238), (247, 127, 0), (6, 214, 160),
+            (255, 209, 102), (239, 71, 111), (230, 57, 70),
+        ]
+        for i, d in enumerate(detections):
+            bbox = d.get("bbox")
+            if not bbox:
+                continue
+            x1, y1, x2, y2 = [int(v) for v in bbox]
+            color = colors[i % len(colors)]
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+            label = f"{d.get('class', '?')} {d.get('confidence', 0):.0%}"
+            (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1)
+            cv2.rectangle(frame, (x1, y1 - th - 8), (x1 + tw + 4, y1), color, -1)
+            cv2.putText(frame, label, (x1 + 2, y1 - 4),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)

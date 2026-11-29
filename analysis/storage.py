@@ -1,13 +1,19 @@
 """Event storage: SQLite database + snapshot file management."""
 
 import json
+import logging
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
 from .config import PipelineConfig
+
+log = logging.getLogger(__name__)
+
+# Auto-prune events older than this many days
+DEFAULT_RETENTION_DAYS = 30
 
 
 class EventStore:
@@ -83,3 +89,35 @@ class EventStore:
                     (limit,)
                 ).fetchall()
             return [dict(r) for r in rows]
+
+    def prune(self, retention_days: int = DEFAULT_RETENTION_DAYS) -> int:
+        """Delete events and snapshots older than retention_days. Returns count deleted."""
+        cutoff = (datetime.now() - timedelta(days=retention_days)).isoformat()
+        with self._lock:
+            with self._connect() as conn:
+                # Get snapshot paths before deleting
+                rows = conn.execute(
+                    "SELECT snapshot_path FROM events WHERE timestamp < ? AND snapshot_path IS NOT NULL",
+                    (cutoff,)
+                ).fetchall()
+                # Delete snapshot files
+                deleted_files = 0
+                for (snap_path,) in rows:
+                    p = Path(snap_path)
+                    if p.is_file():
+                        p.unlink(missing_ok=True)
+                        deleted_files += 1
+                # Delete DB rows
+                cur = conn.execute("DELETE FROM events WHERE timestamp < ?", (cutoff,))
+                count = cur.rowcount
+
+        if count > 0:
+            log.info("Pruned %d events and %d snapshots older than %d days", count, deleted_files, retention_days)
+            # Clean up empty date directories
+            for cam_dir in self._snapshot_dir.iterdir():
+                if cam_dir.is_dir():
+                    for day_dir in cam_dir.iterdir():
+                        if day_dir.is_dir() and not any(day_dir.iterdir()):
+                            day_dir.rmdir()
+
+        return count
