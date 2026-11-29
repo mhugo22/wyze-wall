@@ -113,7 +113,9 @@ main{max-width:960px;margin:0 auto;padding:1.25rem 1rem}
   align-items:center;justify-content:center;padding:1rem;cursor:pointer}
 .lightbox.active{display:flex}
 .lightbox-inner{display:flex;gap:1.5rem;max-width:95vw;max-height:92vh;align-items:flex-start;cursor:default}
+.lightbox-img-wrap{position:relative;display:inline-block}
 .lightbox img{max-width:70vw;max-height:90vh;border-radius:6px;object-fit:contain}
+.lightbox canvas{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;border-radius:6px}
 .lightbox-info{background:var(--surface);border-radius:6px;padding:1rem;min-width:220px;max-width:280px;
   max-height:90vh;overflow-y:auto;font-size:.82rem;display:flex;flex-direction:column;gap:.6rem;border:1px solid var(--border)}
 .lightbox-info h3{font-family:var(--mono);font-size:.9rem}
@@ -167,7 +169,7 @@ main{max-width:960px;margin:0 auto;padding:1.25rem 1rem}
 <div class="lightbox" id="lightbox">
   <button class="lightbox-close" id="lb-close">&times;</button>
   <div class="lightbox-inner">
-    <img id="lb-img" src="" alt="snapshot">
+    <div class="lightbox-img-wrap"><img id="lb-img" src="" alt="snapshot"><canvas id="lb-canvas"></canvas></div>
     <div class="lightbox-info" id="lb-info"></div>
   </div>
 </div>
@@ -273,8 +275,39 @@ const lb=document.getElementById("lightbox");
 const lbImg=document.getElementById("lb-img");
 const lbInfo=document.getElementById("lb-info");
 
+const lbCanvas=document.getElementById("lb-canvas");
+
+function drawBboxes(dets){
+  const img=lbImg;
+  const c=lbCanvas;
+  if(!img.naturalWidth||!dets.length){c.width=0;c.height=0;return;}
+  // Match canvas to displayed image size (CSS pixels)
+  const r=img.getBoundingClientRect();
+  const dpr=window.devicePixelRatio||1;
+  c.width=r.width*dpr; c.height=r.height*dpr;
+  c.style.width=r.width+"px"; c.style.height=r.height+"px";
+  const ctx=c.getContext("2d");
+  ctx.scale(dpr,dpr);
+  // Scale factor: bbox coords are in original image pixel space
+  const sx=r.width/img.naturalWidth, sy=r.height/img.naturalHeight;
+  const COLORS=["#4361ee","#f77f00","#06d6a0","#ffd166","#ef476f","#e63946"];
+  dets.forEach((d,i)=>{
+    if(!d.bbox) return;
+    const [x1,y1,x2,y2]=d.bbox;
+    const bx=x1*sx, by=y1*sy, bw=(x2-x1)*sx, bh=(y2-y1)*sy;
+    const col=COLORS[i%COLORS.length];
+    ctx.strokeStyle=col; ctx.lineWidth=2; ctx.strokeRect(bx,by,bw,bh);
+    // Label
+    const label=`${d.class||"?"} ${((d.confidence||0)*100).toFixed(0)}%`;
+    ctx.font="bold 12px system-ui"; const tw=ctx.measureText(label).width;
+    ctx.fillStyle=col; ctx.fillRect(bx,by-18,tw+8,18);
+    ctx.fillStyle="#fff"; ctx.fillText(label,bx+4,by-5);
+  });
+}
+
 function openLightbox(ev){
   const dets=ev.detections?JSON.parse(ev.detections):[];
+  lbImg.onload=()=>drawBboxes(dets);
   lbImg.src="/api/snapshots/"+encodeURIComponent(ev.snapshot_path);
   let html=`<h3>${ev.camera.replace(/_/g," ")}</h3>
     <div style="color:var(--text2);font-family:var(--mono);font-size:.72rem">${fmtTs(ev.timestamp)}</div>
@@ -292,8 +325,18 @@ function openLightbox(ev){
     });
   }
   if(ev.description) html+=`<div class="description" style="margin-top:.4rem">${esc(ev.description)}</div>`;
+  html+=`<button class="del-btn" data-id="${ev.id}" style="margin-top:.5rem;padding:.3rem .6rem;background:var(--red);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:.75rem">Delete event</button>`;
   lbInfo.innerHTML=html;
+  lbInfo.querySelector(".del-btn").addEventListener("click",async function(){
+    if(!confirm("Delete this event?")) return;
+    try{
+      const r=await fetch("/api/events/"+ev.id,{method:"DELETE"});
+      if(r.ok){closeLightbox();loadEvents(false);loadStats();loadTimeline();}
+    }catch(e){console.error("delete",e)}
+  });
   lb.classList.add("active");
+  // If image already cached, draw immediately
+  if(lbImg.complete && lbImg.naturalWidth) drawBboxes(dets);
 }
 function closeLightbox(){lb.classList.remove("active")}
 lb.addEventListener("click",e=>{if(e.target===lb) closeLightbox()});
@@ -489,6 +532,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     # ---------- routing ----------
 
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        if m := re.match(r"^/api/events/(\d+)$", path):
+            self._delete_event(int(m.group(1)))
+        else:
+            self._send_error(HTTPStatus.NOT_FOUND, "Not found")
+
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
@@ -589,6 +640,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.NOT_FOUND, "Event not found")
             return
         self._send_json(dict(row))
+
+    def _delete_event(self, event_id: int):
+        with self._db() as conn:
+            # Optionally delete snapshot file
+            row = conn.execute("SELECT snapshot_path FROM events WHERE id = ?", (event_id,)).fetchone()
+            if row is None:
+                self._send_error(HTTPStatus.NOT_FOUND, "Event not found")
+                return
+            snap = row[0]
+            if snap:
+                p = Path(snap)
+                if p.is_file():
+                    p.unlink(missing_ok=True)
+            conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+        self._send_json({"deleted": event_id})
 
     def _serve_timeline(self, qs: dict):
         """Events per hour per camera for the last 24 hours."""
